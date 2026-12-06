@@ -112,7 +112,7 @@ export default function ShoppingFooter() {
           </div>
         </div>
 
-        {/* Interactive Kinetic Brand Wordmark (DAYLIGHT <-> NIGHTFALL) */}
+        {/* Interactive Kinetic Brand Wordmark (DAYLIGHT <-> MIDNIGHT) */}
         <div className="pt-8 pb-4">
           <FooterBrandWatermark />
         </div>

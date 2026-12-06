@@ -2,18 +2,62 @@ import React from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Address from "@/components/shopping-view/address";
 import ShoppingOrders from "@/components/shopping-view/orders";
+import { Button } from "@/components/ui/button";
 import { useSelector } from "react-redux";
-import { Package, MapPin } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Package, MapPin, Lock, LogIn, UserPlus } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 function ShoppingAccount() {
-  const { user } = useSelector((state) => state.auth);
+  const { user, isAuthenticated } = useSelector((state) => state.auth);
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const activeTab = searchParams.get("tab") || "orders";
 
   const handleTabChange = (val) => {
     setSearchParams({ tab: val });
   };
+
+  if (!isAuthenticated || !user?.id) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F6] dark:bg-[#0B0B0B] text-[#111111] dark:text-[#EDEDED] pt-28 sm:pt-36 pb-24 px-4 sm:px-6 lg:px-8 flex items-center justify-center transition-colors duration-300">
+        <div className="max-w-lg w-full bg-white dark:bg-[#121214] border border-[#E5E5E5] dark:border-[#27272A] p-7 sm:p-10 shadow-sm text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-full bg-[#FAF9F6] dark:bg-[#18181B] border border-[#E5E5E5] dark:border-[#27272A] flex items-center justify-center">
+            <Lock className="w-7 h-7 text-[#111111] dark:text-[#EDEDED]" />
+          </div>
+          <div className="space-y-2">
+            <span className="font-sans text-[10px] sm:text-[11px] uppercase tracking-[0.3em] text-[#767676] dark:text-[#A1A1AA] block font-medium">
+              MAISON DAYLIGHT // CLIENT SPACE
+            </span>
+            <h1 className="font-display text-2xl sm:text-3xl uppercase tracking-[0.12em] font-normal text-[#111111] dark:text-[#EDEDED]">
+              OPEN YOUR ACCOUNT
+            </h1>
+            <p className="font-serif italic text-[#666666] dark:text-[#A1A1AA] text-xs sm:text-sm max-w-md mx-auto leading-relaxed">
+              Sign in or create an account to view your orders, confirmation receipts, and saved delivery addresses.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <Button
+              type="button"
+              onClick={() => navigate("/auth/login")}
+              className="w-full sm:w-auto flex-1 py-3 px-6 bg-[#111111] hover:bg-black text-white dark:bg-[#EDEDED] dark:text-[#0B0B0B] dark:hover:bg-white font-sans text-xs uppercase tracking-[0.18em] font-semibold rounded-none flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Open Account / Login</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate("/auth/register")}
+              className="w-full sm:w-auto flex-1 py-3 px-6 bg-white dark:bg-[#18181B] hover:bg-[#F5F5F5] dark:hover:bg-[#27272A] text-[#111111] dark:text-[#EDEDED] border border-[#111111] dark:border-[#52525B] font-sans text-xs uppercase tracking-[0.18em] font-semibold rounded-none flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Register</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] dark:bg-[#0B0B0B] text-[#111111] dark:text-[#EDEDED] pt-20 sm:pt-24 md:pt-28 pb-24 transition-colors duration-300">

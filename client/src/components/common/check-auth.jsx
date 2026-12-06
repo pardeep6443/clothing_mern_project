@@ -55,6 +55,14 @@ function CheckAuth({ isAuthenticated, user, children }) {
 
   // 5. Unauthenticated user trying to access protected features (checkout, account/orders, admin)
   if (!isAuthenticated) {
+    // Order tracking from email link is publicly viewable without requiring forced sign-in
+    if (
+      location.pathname.includes("/order-tracking") ||
+      location.pathname.includes("/track-order")
+    ) {
+      return <>{children}</>;
+    }
+
     if (location.pathname.includes("/checkout")) {
       return <Navigate to="/auth/login?redirect=/shop/checkout" replace />;
     }
@@ -62,7 +70,8 @@ function CheckAuth({ isAuthenticated, user, children }) {
       location.pathname.includes("/account") ||
       location.pathname.includes("/orders")
     ) {
-      return <Navigate to="/auth/login?redirect=/shop/account" replace />;
+      const fullRedirect = encodeURIComponent(`${location.pathname}${location.search}`);
+      return <Navigate to={`/auth/login?redirect=${fullRedirect}`} replace />;
     }
     if (location.pathname.includes("admin")) {
       return <Navigate to="/auth/login" replace />;

@@ -1,4 +1,7 @@
 import dotenv from "dotenv";
+import fs from "fs";
+
+// Load .env without overwriting platform environment secrets (Settings -> Secrets take precedence)
 dotenv.config();
 
 import express from "express";
@@ -6,7 +9,6 @@ import mongoose from "mongoose";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import path from "path";
-import fs from "fs";
 import { fileURLToPath } from "url";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
@@ -14,8 +16,19 @@ import { v2 as cloudinary } from "cloudinary";
 import multer from "multer";
 import Razorpay from "razorpay";
 import crypto from "crypto";
+import {
+  sendOrderConfirmationEmail,
+  getSentEmailsList,
+  generateOrderConfirmationHtml,
+  getClientInbox,
+  getSmtpConfig,
+  updateSmtpConfig,
+  verifySmtpConnection,
+  sendTestEmail,
+} from "./server/helpers/email-service.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
+
 const __dirname = path.dirname(__filename);
 
 // Ensure variables from .env.example are loaded if not in process.env
@@ -34,7 +47,9 @@ if (fs.existsSync(path.resolve(__dirname, ".env.example"))) {
 
 const app = express();
 // Port 3000 is required by the infrastructure
-const PORT = 3000;
+const portArgIndex = process.argv.indexOf("--port");
+const argPort = portArgIndex !== -1 && process.argv[portArgIndex + 1] ? parseInt(process.argv[portArgIndex + 1], 10) : null;
+const PORT = argPort || (process.env.PORT ? parseInt(process.env.PORT, 10) : 3000);
 const JWT_SECRET = process.env.JWT_SECRET || "CLIENT_SECRET_KEY";
 
 // Cloudinary Configuration
@@ -47,7 +62,10 @@ if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && proce
   console.log("Cloudinary configured with cloud name:", process.env.CLOUDINARY_CLOUD_NAME);
 }
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB for model videos / audio beats
+});
 
 // --- MONGOOSE SCHEMAS & MODELS ---
 const CategorySchema = new mongoose.Schema(
@@ -60,6 +78,18 @@ const CategorySchema = new mongoose.Schema(
 
 const ProductSchema = new mongoose.Schema(
   {
+    productCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+      uppercase: true,
+    },
+    qrSerial: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     image: mongoose.Schema.Types.Mixed,
     images: {
       type: [String],
@@ -88,6 +118,41 @@ const ProductSchema = new mongoose.Schema(
     preOrderReleaseDate: {
       type: String,
       default: "",
+    },
+    // Persistent Runway Model Video & Background Beat Experience fields
+    runwayVideoUrl: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    runwayBeatStyle: {
+      type: String,
+      enum: ["none", "paris", "noir", "ambient", "lofi"],
+      default: "none",
+    },
+    runwayBeatBpm: {
+      type: Number,
+      default: 120,
+    },
+    runwayAudioUrl: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    modelHeight: {
+      type: String,
+      default: '182 cm (5\'11.5")',
+      trim: true,
+    },
+    modelWearingSize: {
+      type: String,
+      default: "M",
+      trim: true,
+    },
+    fabricNotes: {
+      type: String,
+      default: "100% GOTS Pure Cotton • 380 GSM",
+      trim: true,
     },
   },
   { timestamps: true }
@@ -136,6 +201,10 @@ const OrderSchema = new mongoose.Schema(
     cartItems: [
       {
         productId: String,
+        productCode: {
+          type: String,
+          default: "",
+        },
         title: String,
         image: mongoose.Schema.Types.Mixed,
         price: mongoose.Schema.Types.Mixed,
@@ -179,6 +248,10 @@ const OrderSchema = new mongoose.Schema(
     razorpay_order_id: String,
     razorpay_payment_id: String,
     razorpay_signature: String,
+    customerEmail: { type: String, default: "" },
+    customerName: { type: String, default: "" },
+    emailSent: { type: Boolean, default: false },
+    emailSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -212,7 +285,12 @@ const ReviewSchema = new mongoose.Schema(
 
 const FeatureSchema = new mongoose.Schema(
   {
-    image: String,
+    image: { type: String, required: true },
+    theme: { type: String, enum: ["light", "dark"], default: undefined },
+    device: { type: String, enum: ["desktop", "mobile"], default: "desktop" },
+    focalPoint: { type: String, enum: ["top", "center", "bottom"], default: "top" },
+    isActive: { type: Boolean, default: true },
+    label: { type: String, default: "" },
   },
   { timestamps: true }
 );
@@ -471,7 +549,7 @@ const initialCoupons = [
   {
     _id: "coup_3",
     code: "FLAT15",
-    title: "Flat $15 Instant Rebate",
+    title: "Flat ₹15 Instant Rebate",
     discountType: "fixed",
     discountValue: 15,
     minOrderAmount: 75,
@@ -650,8 +728,14 @@ async function connectMongoDB() {
         console.log(`MongoDB updated ${missingSizesRes.modifiedCount} existing products with default sizes.`);
       }
 
-      // Upgrade products with missing or empty images array
-      const allDbProducts = await Product.find({});
+      // Upgrade products with missing images, fixed productCode, and qrSerial
+      const allDbProducts = await Product.find({}).sort({ createdAt: 1 });
+      const usedCodes = new Set(
+        allDbProducts
+          .map((p) => (p.productCode ? String(p.productCode).trim().toUpperCase() : ""))
+          .filter(Boolean)
+      );
+      let nextSeq = 1001;
       for (const p of allDbProducts) {
         let changed = false;
         if (!p.images || !Array.isArray(p.images) || p.images.length === 0) {
@@ -665,21 +749,63 @@ async function connectMongoDB() {
             changed = true;
           }
         }
+        if (!p.productCode || !String(p.productCode).trim()) {
+          while (usedCodes.has(`DL-${nextSeq}`)) {
+            nextSeq++;
+          }
+          p.productCode = `DL-${nextSeq}`;
+          usedCodes.add(p.productCode);
+          nextSeq++;
+          changed = true;
+        }
+        if (!p.qrSerial || !String(p.qrSerial).trim()) {
+          p.qrSerial = buildQrSerial(p.productCode, p._id?.toString());
+          changed = true;
+        }
+        if (!p.runwayBeatStyle) {
+          p.runwayBeatStyle = "none";
+          changed = true;
+        }
+        if (!p.runwayBeatBpm) {
+          p.runwayBeatBpm = 120;
+          changed = true;
+        }
         if (changed) {
           p.markModified("images");
           await p.save();
         }
       }
 
-      // Ensure orders with missing item size get default "M"
-      const ordersWithItems = await Order.find({ "cartItems.size": { $exists: false } });
-      for (const ord of ordersWithItems) {
+      // Build map of productId -> productCode for backfilling orders
+      const productCodeById = new Map();
+      for (const p of allDbProducts) {
+        if (p._id && p.productCode) {
+          productCodeById.set(p._id.toString(), p.productCode);
+        }
+      }
+
+      // Ensure orders have default size "M" and fixed productCode on every cartItem
+      const ordersToSync = await Order.find({
+        $or: [
+          { "cartItems.size": { $exists: false } },
+          { "cartItems.productCode": { $exists: false } },
+          { "cartItems.productCode": "" },
+        ],
+      });
+      for (const ord of ordersToSync) {
         let changed = false;
         if (Array.isArray(ord.cartItems)) {
           ord.cartItems.forEach((ci) => {
             if (!ci.size) {
               ci.size = "M";
               changed = true;
+            }
+            if (!ci.productCode && ci.productId) {
+              const matchedCode = productCodeById.get(String(ci.productId));
+              if (matchedCode) {
+                ci.productCode = matchedCode;
+                changed = true;
+              }
             }
           });
         }
@@ -688,7 +814,7 @@ async function connectMongoDB() {
           await ord.save();
         }
       }
-      console.log("MongoDB sizes and images synchronization & update complete!");
+      console.log("MongoDB fixed product IDs, sizes, and images synchronization complete!");
     } catch (migErr) {
       console.error("Migration error updating MongoDB:", migErr);
     }
@@ -698,6 +824,115 @@ async function connectMongoDB() {
   }
 }
 
+// --- FIXED PRODUCT ID & EXPERIENCE HELPERS ---
+const VALID_BEAT_STYLES = ["none", "paris", "noir", "ambient", "lofi"];
+
+function sanitizeProductCode(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 32);
+}
+
+function buildQrSerial(productCode, fallbackId = "") {
+  const cleanCode = sanitizeProductCode(productCode) || String(fallbackId || "0000").slice(-6).toUpperCase();
+  return `DAYLIGHT-ATELIER-${cleanCode}`;
+}
+
+async function generateUniqueProductCode(preferredCode = "") {
+  const cleaned = sanitizeProductCode(preferredCode);
+  if (cleaned) {
+    if (isMongoConnected) {
+      const exists = await Product.findOne({ productCode: cleaned });
+      if (exists) {
+        const err = new Error(`Fixed Product ID "${cleaned}" is already assigned to another product.`);
+        err.statusCode = 409;
+        throw err;
+      }
+    } else {
+      const exists = db.products.find(
+        (p) => sanitizeProductCode(p.productCode) === cleaned
+      );
+      if (exists) {
+        const err = new Error(`Fixed Product ID "${cleaned}" is already assigned to another product.`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+    return cleaned;
+  }
+
+  // Auto-generate next sequential DL-XXXX fixed product ID
+  let usedCodes = new Set();
+  if (isMongoConnected) {
+    const existing = await Product.find({}, { productCode: 1 }).lean();
+    existing.forEach((p) => {
+      if (p.productCode) usedCodes.add(String(p.productCode).toUpperCase());
+    });
+  } else {
+    db.products.forEach((p) => {
+      if (p.productCode) usedCodes.add(String(p.productCode).toUpperCase());
+    });
+  }
+
+  let seq = 1001;
+  while (usedCodes.has(`DL-${seq}`)) {
+    seq++;
+  }
+  return `DL-${seq}`;
+}
+
+async function findProductByIdentifier(identifier) {
+  if (!identifier) return null;
+  const raw = String(identifier).trim();
+  if (!raw) return null;
+  const upperCode = sanitizeProductCode(raw);
+
+  if (isMongoConnected) {
+    // 1. Try exact fixed productCode match (case-insensitive via uppercase)
+    if (upperCode) {
+      const byCode = await Product.findOne({ productCode: upperCode });
+      if (byCode) return byCode;
+    }
+    // 2. Try MongoDB ObjectId match
+    if (mongoose.Types.ObjectId.isValid(raw)) {
+      const byObjectId = await Product.findById(raw);
+      if (byObjectId) return byObjectId;
+    }
+    // 3. Try raw _id string fallback
+    try {
+      const byRawId = await Product.findOne({ _id: raw });
+      if (byRawId) return byRawId;
+    } catch (_) {}
+    return null;
+  }
+
+  return (
+    db.products.find(
+      (p) =>
+        (upperCode && sanitizeProductCode(p.productCode) === upperCode) ||
+        String(p._id) === raw ||
+        String(p.id) === raw
+    ) || null
+  );
+}
+
+// Seed deterministic fixed productCode onto in-memory fallback products too
+db.products.forEach((p, idx) => {
+  if (!p.productCode) {
+    p.productCode = `DL-${1001 + idx}`;
+  }
+  if (!p.qrSerial) {
+    p.qrSerial = buildQrSerial(p.productCode, p._id);
+  }
+  if (!p.runwayBeatStyle) p.runwayBeatStyle = "none";
+  if (!p.runwayBeatBpm) p.runwayBeatBpm = 120;
+});
+
 connectMongoDB();
 
 // Product Helper: Formatter to ensure uniform output for client
@@ -705,7 +940,12 @@ function normalizeProduct(p) {
   if (!p) return null;
   const obj = p.toObject ? p.toObject() : { ...p };
   const rawId = obj._id ? obj._id.toString() : obj.id;
-  
+  const fixedCode =
+    sanitizeProductCode(obj.productCode) ||
+    `DL-${String(rawId || "0000").slice(-6).toUpperCase()}`;
+  const fixedSerial =
+    (obj.qrSerial && String(obj.qrSerial).trim()) || buildQrSerial(fixedCode, rawId);
+
   let imageList = [];
   if (Array.isArray(obj.images) && obj.images.length > 0) {
     imageList = obj.images.map(img => (typeof img === "string" ? img : img?.url)).filter(Boolean);
@@ -738,10 +978,21 @@ function normalizeProduct(p) {
     formattedCategories = obj.category.split(",").map((c) => c.trim()).filter(Boolean);
   }
 
+  const beatStyle = VALID_BEAT_STYLES.includes(obj.runwayBeatStyle)
+    ? obj.runwayBeatStyle
+    : "none";
+  const beatBpm = Number(obj.runwayBeatBpm) >= 60 && Number(obj.runwayBeatBpm) <= 160
+    ? Number(obj.runwayBeatBpm)
+    : 120;
+
   return {
     ...obj,
     _id: rawId,
     id: rawId,
+    productCode: fixedCode,
+    fixedProductId: fixedCode,
+    qrSerial: fixedSerial,
+    experiencePath: `/experience/${fixedCode}`,
     image: mainImage,
     images: imageList,
     sizes: formattedSizes.length > 0 ? formattedSizes : ["XS", "S", "M", "L", "XL"],
@@ -749,6 +1000,13 @@ function normalizeProduct(p) {
     category: formattedCategories.join(", ") || (typeof obj.category === "string" ? obj.category : ""),
     isPreOrder: Boolean(obj.isPreOrder),
     preOrderReleaseDate: obj.preOrderReleaseDate || "",
+    runwayVideoUrl: obj.runwayVideoUrl ? String(obj.runwayVideoUrl).trim() : "",
+    runwayBeatStyle: beatStyle,
+    runwayBeatBpm: beatBpm,
+    runwayAudioUrl: obj.runwayAudioUrl ? String(obj.runwayAudioUrl).trim() : "",
+    modelHeight: obj.modelHeight ? String(obj.modelHeight).trim() : '182 cm (5\'11.5")',
+    modelWearingSize: obj.modelWearingSize ? String(obj.modelWearingSize).trim() : "M",
+    fabricNotes: obj.fabricNotes ? String(obj.fabricNotes).trim() : "100% GOTS Pure Cotton • 380 GSM",
   };
 }
 
@@ -764,6 +1022,15 @@ app.use(
 app.use(cookieParser());
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+
+// Serve locally saved media uploads (model videos / audio tracks) if Cloudinary fallback is used
+const localUploadsDir = path.resolve(__dirname, "client/public/uploads");
+if (!fs.existsSync(localUploadsDir)) {
+  try {
+    fs.mkdirSync(localUploadsDir, { recursive: true });
+  } catch (_) {}
+}
+app.use("/uploads", express.static(localUploadsDir));
 
 // Helper: Verify Auth
 const authenticateToken = (req, res, next) => {
@@ -1152,12 +1419,53 @@ app.delete("/api/admin/categories/delete/:id", async (req, res) => {
 });
 
 // --- ADMIN PRODUCT ROUTES ---
+app.get("/api/admin/products/next-code", async (req, res) => {
+  try {
+    const nextCode = await generateUniqueProductCode("");
+    res.status(200).json({ success: true, productCode: nextCode });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
 app.post("/api/admin/products/add", async (req, res) => {
   try {
-    const { image, images, title, description, category, brand, price, salePrice, totalStock, averageReview, sizes, isPreOrder, preOrderReleaseDate } = req.body;
+    const {
+      productCode,
+      image,
+      images,
+      title,
+      description,
+      category,
+      brand,
+      price,
+      salePrice,
+      totalStock,
+      averageReview,
+      sizes,
+      isPreOrder,
+      preOrderReleaseDate,
+      runwayVideoUrl,
+      runwayBeatStyle,
+      runwayBeatBpm,
+      runwayAudioUrl,
+      modelHeight,
+      modelWearingSize,
+      fabricNotes,
+    } = req.body;
+
+    // Assign permanent, unique fixed Product ID (custom or auto-generated DL-XXXX)
+    const assignedProductCode = await generateUniqueProductCode(productCode || "");
+    const assignedQrSerial = buildQrSerial(assignedProductCode);
 
     const isPreOrderBool = isPreOrder === true || isPreOrder === "true";
     const preOrderDateStr = preOrderReleaseDate ? String(preOrderReleaseDate).trim() : "";
+
+    const safeBeatStyle = VALID_BEAT_STYLES.includes(runwayBeatStyle)
+      ? runwayBeatStyle
+      : "none";
+    const parsedBpm = Number(runwayBeatBpm);
+    const safeBeatBpm = !Number.isNaN(parsedBpm) && parsedBpm >= 60 && parsedBpm <= 160 ? parsedBpm : 120;
 
     let formattedSizes = ["XS", "S", "M", "L", "XL"];
     if (Array.isArray(sizes) && sizes.length > 0) {
@@ -1193,8 +1501,21 @@ app.post("/api/admin/products/add", async (req, res) => {
 
     const categoryString = formattedCategories.join(", ") || (typeof category === "string" ? category : "");
 
+    const runwayFields = {
+      productCode: assignedProductCode,
+      qrSerial: assignedQrSerial,
+      runwayVideoUrl: runwayVideoUrl ? String(runwayVideoUrl).trim() : "",
+      runwayBeatStyle: safeBeatStyle,
+      runwayBeatBpm: safeBeatBpm,
+      runwayAudioUrl: runwayAudioUrl ? String(runwayAudioUrl).trim() : "",
+      modelHeight: modelHeight ? String(modelHeight).trim() : '182 cm (5\'11.5")',
+      modelWearingSize: modelWearingSize ? String(modelWearingSize).trim() : "M",
+      fabricNotes: fabricNotes ? String(fabricNotes).trim() : "100% GOTS Pure Cotton • 380 GSM",
+    };
+
     if (isMongoConnected) {
       const newlyCreatedProduct = new Product({
+        ...runwayFields,
         image: mainImage,
         images: formattedImages,
         title,
@@ -1220,6 +1541,7 @@ app.post("/api/admin/products/add", async (req, res) => {
 
     const newProduct = {
       _id: "prod_" + Date.now(),
+      ...runwayFields,
       image: mainImage,
       images: formattedImages,
       title,
@@ -1243,7 +1565,7 @@ app.post("/api/admin/products/add", async (req, res) => {
     });
   } catch (e) {
     console.error("Add product error:", e);
-    res.status(500).json({ success: false, message: e.message });
+    res.status(e.statusCode || 500).json({ success: false, message: e.message });
   }
 });
 
@@ -1270,7 +1592,28 @@ app.get("/api/admin/products/get", async (req, res) => {
 app.put("/api/admin/products/edit/:id", async (req, res) => {
   try {
     const { id } = req.params;
-    const { image, images, title, description, category, brand, price, salePrice, totalStock, averageReview, sizes, isPreOrder, preOrderReleaseDate } = req.body;
+    const {
+      image,
+      images,
+      title,
+      description,
+      category,
+      brand,
+      price,
+      salePrice,
+      totalStock,
+      averageReview,
+      sizes,
+      isPreOrder,
+      preOrderReleaseDate,
+      runwayVideoUrl,
+      runwayBeatStyle,
+      runwayBeatBpm,
+      runwayAudioUrl,
+      modelHeight,
+      modelWearingSize,
+      fabricNotes,
+    } = req.body;
 
     let formattedSizes = undefined;
     if (sizes !== undefined) {
@@ -1316,16 +1659,18 @@ app.put("/api/admin/products/edit/:id", async (req, res) => {
     }
 
     if (isMongoConnected) {
-      let findProduct = null;
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        findProduct = await Product.findById(id);
-      }
-      if (!findProduct) {
-        findProduct = await Product.findOne({ _id: id });
-      }
+      const findProduct = await findProductByIdentifier(id);
 
       if (!findProduct) {
         return res.status(404).json({ success: false, message: "Product not found" });
+      }
+
+      // Preserve fixed productCode & qrSerial — never overwrite an existing fixed ID
+      if (!findProduct.productCode) {
+        findProduct.productCode = await generateUniqueProductCode("");
+      }
+      if (!findProduct.qrSerial) {
+        findProduct.qrSerial = buildQrSerial(findProduct.productCode, findProduct._id?.toString());
       }
 
       if (title !== undefined) findProduct.title = title;
@@ -1360,6 +1705,30 @@ app.put("/api/admin/products/edit/:id", async (req, res) => {
       if (preOrderReleaseDate !== undefined) {
         findProduct.preOrderReleaseDate = String(preOrderReleaseDate).trim();
       }
+      if (runwayVideoUrl !== undefined) {
+        findProduct.runwayVideoUrl = String(runwayVideoUrl || "").trim();
+      }
+      if (runwayBeatStyle !== undefined && VALID_BEAT_STYLES.includes(runwayBeatStyle)) {
+        findProduct.runwayBeatStyle = runwayBeatStyle;
+      }
+      if (runwayBeatBpm !== undefined && runwayBeatBpm !== "") {
+        const parsedBpm = Number(runwayBeatBpm);
+        if (!Number.isNaN(parsedBpm) && parsedBpm >= 60 && parsedBpm <= 160) {
+          findProduct.runwayBeatBpm = parsedBpm;
+        }
+      }
+      if (runwayAudioUrl !== undefined) {
+        findProduct.runwayAudioUrl = String(runwayAudioUrl || "").trim();
+      }
+      if (modelHeight !== undefined) {
+        findProduct.modelHeight = String(modelHeight || "").trim() || '182 cm (5\'11.5")';
+      }
+      if (modelWearingSize !== undefined) {
+        findProduct.modelWearingSize = String(modelWearingSize || "").trim() || "M";
+      }
+      if (fabricNotes !== undefined) {
+        findProduct.fabricNotes = String(fabricNotes || "").trim() || "100% GOTS Pure Cotton • 380 GSM";
+      }
 
       await findProduct.save();
       return res.status(200).json({
@@ -1368,7 +1737,10 @@ app.put("/api/admin/products/edit/:id", async (req, res) => {
       });
     }
 
-    const index = db.products.findIndex((p) => p._id === id);
+    const upperCode = sanitizeProductCode(id);
+    const index = db.products.findIndex(
+      (p) => p._id === id || (upperCode && sanitizeProductCode(p.productCode) === upperCode)
+    );
     if (index === -1) {
       return res.status(404).json({ success: false, message: "Product not found" });
     }
@@ -1379,9 +1751,12 @@ app.put("/api/admin/products/edit/:id", async (req, res) => {
     const updatedCategoryString = formattedCategories !== undefined ? formattedCategories.join(", ") : currentProd.category;
     const updatedCategoriesArray = formattedCategories !== undefined ? formattedCategories : (currentProd.categories || []);
 
+    const { productCode: _ignoredCode, qrSerial: _ignoredSerial, ...safeBody } = req.body;
     db.products[index] = {
       ...currentProd,
-      ...req.body,
+      ...safeBody,
+      productCode: currentProd.productCode,
+      qrSerial: currentProd.qrSerial || buildQrSerial(currentProd.productCode, currentProd._id),
       category: updatedCategoryString,
       categories: updatedCategoriesArray,
       image: newImage,
@@ -1392,6 +1767,13 @@ app.put("/api/admin/products/edit/:id", async (req, res) => {
       sizes: formattedSizes !== undefined ? formattedSizes : (currentProd.sizes || ["XS", "S", "M", "L", "XL"]),
       isPreOrder: isPreOrder !== undefined ? (isPreOrder === true || isPreOrder === "true") : currentProd.isPreOrder,
       preOrderReleaseDate: preOrderReleaseDate !== undefined ? String(preOrderReleaseDate).trim() : currentProd.preOrderReleaseDate,
+      runwayVideoUrl: runwayVideoUrl !== undefined ? String(runwayVideoUrl || "").trim() : currentProd.runwayVideoUrl,
+      runwayBeatStyle: runwayBeatStyle !== undefined && VALID_BEAT_STYLES.includes(runwayBeatStyle) ? runwayBeatStyle : currentProd.runwayBeatStyle,
+      runwayBeatBpm: runwayBeatBpm !== undefined && Number(runwayBeatBpm) >= 60 ? Number(runwayBeatBpm) : currentProd.runwayBeatBpm,
+      runwayAudioUrl: runwayAudioUrl !== undefined ? String(runwayAudioUrl || "").trim() : currentProd.runwayAudioUrl,
+      modelHeight: modelHeight !== undefined ? String(modelHeight || "").trim() : currentProd.modelHeight,
+      modelWearingSize: modelWearingSize !== undefined ? String(modelWearingSize || "").trim() : currentProd.modelWearingSize,
+      fabricNotes: fabricNotes !== undefined ? String(fabricNotes || "").trim() : currentProd.fabricNotes,
     };
     res.status(200).json({
       success: true,
@@ -1407,24 +1789,21 @@ app.delete("/api/admin/products/delete/:id", async (req, res) => {
   try {
     const { id } = req.params;
     if (isMongoConnected) {
-      let product = null;
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        product = await Product.findByIdAndDelete(id);
-      }
-      if (!product) {
-        product = await Product.findOneAndDelete({ _id: id });
-      }
-
-      if (!product) {
+      const target = await findProductByIdentifier(id);
+      if (!target) {
         return res.status(404).json({ success: false, message: "Product not found" });
       }
+      await Product.findByIdAndDelete(target._id);
       return res.status(200).json({
         success: true,
         message: "Product deleted successfully",
       });
     }
 
-    db.products = db.products.filter((p) => p._id !== id);
+    const upperCode = sanitizeProductCode(id);
+    db.products = db.products.filter(
+      (p) => p._id !== id && (!upperCode || sanitizeProductCode(p.productCode) !== upperCode)
+    );
     res.status(200).json({
       success: true,
       message: "Product deleted successfully",
@@ -1527,6 +1906,78 @@ app.post("/api/admin/products/upload-images", upload.array("my_files", 10), asyn
   }
 });
 
+// Upload Model Video or Custom Background Audio Beat for Runway QR Experience
+app.post("/api/admin/products/upload-media", upload.single("media_file"), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No media file uploaded" });
+    }
+
+    const mime = req.file.mimetype || "";
+    const isMedia = mime.startsWith("video/") || mime.startsWith("audio/");
+    if (!isMedia) {
+      return res.status(400).json({
+        success: false,
+        message: "Unsupported file type. Please upload an MP4/WebM video or MP3/WAV audio file.",
+      });
+    }
+
+    // Try Cloudinary first (Cloudinary uses resource_type: "video" for both video & audio)
+    if (
+      process.env.CLOUDINARY_CLOUD_NAME &&
+      process.env.CLOUDINARY_API_KEY &&
+      process.env.CLOUDINARY_API_SECRET
+    ) {
+      try {
+        const uploadResult = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error("Cloudinary media upload timeout")), 25000);
+          const stream = cloudinary.uploader.upload_stream(
+            { resource_type: "video", folder: "daylight_runway_media" },
+            (error, result) => {
+              clearTimeout(timeout);
+              if (error) reject(error);
+              else resolve(result);
+            }
+          );
+          stream.end(req.file.buffer);
+        });
+
+        if (uploadResult?.secure_url || uploadResult?.url) {
+          return res.status(200).json({
+            success: true,
+            result: {
+              url: uploadResult.secure_url || uploadResult.url,
+              mediaType: mime.startsWith("audio/") ? "audio" : "video",
+            },
+          });
+        }
+      } catch (cloudErr) {
+        console.warn("Cloudinary media upload fallback to local /uploads:", cloudErr.message);
+      }
+    }
+
+    // Reliable local disk fallback served at /uploads/<filename>
+    if (!fs.existsSync(localUploadsDir)) {
+      fs.mkdirSync(localUploadsDir, { recursive: true });
+    }
+    const ext = path.extname(req.file.originalname || "") || (mime.startsWith("audio/") ? ".mp3" : ".mp4");
+    const safeName = `runway_${Date.now()}_${crypto.randomBytes(4).toString("hex")}${ext.toLowerCase()}`;
+    const targetPath = path.join(localUploadsDir, safeName);
+    fs.writeFileSync(targetPath, req.file.buffer);
+
+    return res.status(200).json({
+      success: true,
+      result: {
+        url: `/uploads/${safeName}`,
+        mediaType: mime.startsWith("audio/") ? "audio" : "video",
+      },
+    });
+  } catch (err) {
+    console.error("Media upload error:", err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // --- ADMIN ORDERS ---
 app.get("/api/admin/orders/get", async (req, res) => {
   try {
@@ -1583,34 +2034,174 @@ app.get("/api/admin/orders/details/:id", async (req, res) => {
   }
 });
 
+const ALLOWED_ORDER_STATUSES = new Set([
+  "pending",
+  "confirmed",
+  "inProcess",
+  "inShipping",
+  "delivered",
+  "rejected",
+]);
+
+const ALLOWED_PAYMENT_STATUSES = new Set([
+  "pending",
+  "paid",
+  "Paid via Razorpay",
+  "failed",
+  "refunded",
+]);
+
+const ALLOWED_PAYMENT_METHODS = new Set([
+  "Razorpay",
+  "COD",
+  "UPI",
+  "Bank Transfer",
+  "Card",
+]);
+
 app.put("/api/admin/orders/update/:id", async (req, res) => {
   try {
     const { id } = req.params;
-    const { orderStatus } = req.body;
-    let updated = false;
+    const body = req.body || {};
+    const updateFields = {};
+
+    if (body.orderStatus !== undefined) {
+      const orderStatus =
+        typeof body.orderStatus === "string" ? body.orderStatus.trim() : "";
+      if (!orderStatus || !ALLOWED_ORDER_STATUSES.has(orderStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a valid order status.",
+        });
+      }
+      updateFields.orderStatus = orderStatus;
+    }
+
+    const rawPaymentStatus =
+      body.paymentStatus !== undefined ? body.paymentStatus : body.payment_status;
+    if (rawPaymentStatus !== undefined) {
+      const paymentStatus =
+        typeof rawPaymentStatus === "string" ? rawPaymentStatus.trim() : "";
+      if (!paymentStatus || !ALLOWED_PAYMENT_STATUSES.has(paymentStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a valid payment status.",
+        });
+      }
+      updateFields.paymentStatus = paymentStatus;
+      updateFields.payment_status = paymentStatus;
+    }
+
+    const rawPaymentMethod =
+      body.paymentMethod !== undefined ? body.paymentMethod : body.payment_mode;
+    if (rawPaymentMethod !== undefined) {
+      const paymentMethod =
+        typeof rawPaymentMethod === "string" ? rawPaymentMethod.trim() : "";
+      if (!paymentMethod || !ALLOWED_PAYMENT_METHODS.has(paymentMethod)) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a valid payment method.",
+        });
+      }
+      updateFields.paymentMethod = paymentMethod;
+      updateFields.payment_mode = paymentMethod;
+    }
+
+    if (body.razorpay_payment_id !== undefined || body.paymentId !== undefined) {
+      const rawPaymentRef =
+        body.razorpay_payment_id !== undefined
+          ? body.razorpay_payment_id
+          : body.paymentId;
+      const cleanPaymentRef = String(rawPaymentRef || "").trim().slice(0, 120);
+      updateFields.razorpay_payment_id = cleanPaymentRef;
+      updateFields.paymentId = cleanPaymentRef;
+    }
+
+    let deliveryNotesUpdate = undefined;
+    if (body.deliveryNotes !== undefined) {
+      deliveryNotesUpdate = String(body.deliveryNotes || "").trim().slice(0, 500);
+      updateFields["addressInfo.notes"] = deliveryNotesUpdate;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid order or payment fields provided to update.",
+      });
+    }
+
+    let updatedOrder = null;
+    const now = new Date();
+    updateFields.orderUpdateDate = now;
 
     if (isMongoConnected) {
       if (mongoose.Types.ObjectId.isValid(id)) {
-        await Order.findByIdAndUpdate(id, { orderStatus, orderUpdateDate: new Date() }, { new: true });
-        updated = true;
+        updatedOrder = await Order.findByIdAndUpdate(
+          id,
+          { $set: updateFields },
+          { new: true }
+        );
       }
-      if (!updated) {
+      if (!updatedOrder) {
         try {
-          await Order.findOneAndUpdate({ _id: id }, { orderStatus, orderUpdateDate: new Date() }, { new: true });
-          updated = true;
+          updatedOrder = await Order.findOneAndUpdate(
+            {
+              $or: [
+                { _id: id },
+                { razorpay_order_id: id },
+                { paymentId: id },
+              ],
+            },
+            { $set: updateFields },
+            { new: true }
+          );
         } catch (_) {}
       }
     }
 
-    const order = db.orders.find((o) => o._id === id || String(o.id) === String(id));
-    if (order) {
-      order.orderStatus = orderStatus;
-      order.orderUpdateDate = new Date();
-      updated = true;
+    const memOrder = db.orders.find(
+      (o) =>
+        o._id === id ||
+        String(o._id) === String(id) ||
+        String(o.id) === String(id) ||
+        o.razorpay_order_id === id ||
+        o.paymentId === id
+    );
+    if (memOrder) {
+      if (updateFields.orderStatus !== undefined) memOrder.orderStatus = updateFields.orderStatus;
+      if (updateFields.paymentStatus !== undefined) {
+        memOrder.paymentStatus = updateFields.paymentStatus;
+        memOrder.payment_status = updateFields.payment_status;
+      }
+      if (updateFields.paymentMethod !== undefined) {
+        memOrder.paymentMethod = updateFields.paymentMethod;
+        memOrder.payment_mode = updateFields.payment_mode;
+      }
+      if (updateFields.razorpay_payment_id !== undefined) {
+        memOrder.razorpay_payment_id = updateFields.razorpay_payment_id;
+        memOrder.paymentId = updateFields.paymentId;
+      }
+      if (deliveryNotesUpdate !== undefined) {
+        memOrder.addressInfo = {
+          ...(memOrder.addressInfo || {}),
+          notes: deliveryNotesUpdate,
+        };
+      }
+      memOrder.orderUpdateDate = now;
+      if (!updatedOrder) {
+        updatedOrder = memOrder;
+      }
     }
 
-    if (!updated && !order) return res.status(404).json({ success: false, message: "Order not found" });
-    return res.status(200).json({ success: true, message: "Order status is updated successfully!" });
+    if (!updatedOrder) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Order updated successfully!",
+      data: updatedOrder,
+    });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -1743,30 +2334,55 @@ app.get("/api/shop/products/get", async (req, res) => {
 app.get("/api/shop/products/get/:id", async (req, res) => {
   try {
     const { id } = req.params;
+    const product = await findProductByIdentifier(id);
 
-    if (isMongoConnected) {
-      let product = null;
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        product = await Product.findById(id);
-      }
-      if (!product) {
-        product = await Product.findOne({ _id: id });
-      }
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+    return res.status(200).json({
+      success: true,
+      data: normalizeProduct(product),
+    });
+  } catch (e) {
+    console.error("Product detail error:", e);
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
 
-      if (!product) {
-        return res.status(404).json({ success: false, message: "Product not found" });
-      }
-      return res.status(200).json({
-        success: true,
-        data: normalizeProduct(product),
+// Dedicated Public QR Runway Experience Endpoint (resolves fixed productCode OR Mongo _id)
+app.get("/api/shop/experience/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const product = await findProductByIdentifier(id);
+
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "No product matches this QR Product ID.",
       });
     }
 
-    const product = db.products.find((p) => p._id === id);
-    if (!product) return res.status(404).json({ success: false, message: "Product not found" });
-    res.status(200).json({ success: true, data: normalizeProduct(product) });
+    const normalized = normalizeProduct(product);
+
+    let allProducts = [];
+    if (isMongoConnected) {
+      const docs = await Product.find({}).sort({ createdAt: -1 }).limit(12);
+      allProducts = docs.map(normalizeProduct);
+    } else {
+      allProducts = db.products.map(normalizeProduct);
+    }
+
+    const related = allProducts.filter(
+      (p) => p._id !== normalized._id && p.productCode !== normalized.productCode
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: normalized,
+      related: related.slice(0, 8),
+    });
   } catch (e) {
-    console.error("Product detail error:", e);
+    console.error("Experience endpoint error:", e);
     res.status(500).json({ success: false, message: e.message });
   }
 });
@@ -1781,15 +2397,7 @@ const populateCart = async (userId) => {
       }
       const populatedItems = [];
       for (const item of cart.items) {
-        let prod = null;
-        if (mongoose.Types.ObjectId.isValid(item.productId)) {
-          try {
-            prod = await Product.findById(item.productId);
-          } catch (_) {}
-        }
-        if (!prod) {
-          prod = db.products.find((p) => p._id === item.productId?.toString());
-        }
+        let prod = await findProductByIdentifier(item.productId);
         if (!prod && (item.title || item.name)) {
           try {
             prod = await Product.findOne({ title: item.title || item.name });
@@ -1800,6 +2408,8 @@ const populateCart = async (userId) => {
           const norm = normalizeProduct(prod);
           populatedItems.push({
             productId: norm._id,
+            productCode: norm.productCode,
+            qrSerial: norm.qrSerial,
             image: norm.image,
             title: norm.title,
             price: norm.price,
@@ -2343,6 +2953,10 @@ app.post("/api/shop/wishlist/sync", async (req, res) => {
 // --- SHOP ADDRESS ---
 app.post("/api/shop/address/add", async (req, res) => {
   const { userId, address, city, pincode, phone, notes } = req.body;
+  if (!userId || !address || !city || !pincode || !phone) {
+    return res.status(400).json({ success: false, message: "Address, city, pincode, and phone are required." });
+  }
+  const cleanNotes = notes && String(notes).trim() ? String(notes).trim() : "Standard Delivery";
   try {
     if (isMongoConnected) {
       const newAddress = new Address({
@@ -2351,7 +2965,7 @@ app.post("/api/shop/address/add", async (req, res) => {
         city,
         pincode,
         phone,
-        notes,
+        notes: cleanNotes,
       });
       await newAddress.save();
       return res.status(201).json({ success: true, data: newAddress });
@@ -2364,7 +2978,7 @@ app.post("/api/shop/address/add", async (req, res) => {
       city,
       pincode,
       phone,
-      notes,
+      notes: cleanNotes,
     };
     db.addresses.push(newAddress);
     res.status(201).json({ success: true, data: newAddress });
@@ -2446,17 +3060,33 @@ app.post("/api/shop/order/create", async (req, res) => {
     orderDate,
   } = req.body;
   try {
-    const sanitizedCartItems = (Array.isArray(cartItems) ? cartItems : []).map((ci) => ({
-      productId:
-        typeof ci.productId === "object"
-          ? ci.productId?._id || ci.productId?.id || ""
-          : ci.productId || "",
-      title: ci.title || "Product",
-      image: ci.image || "",
-      price: ci.price || "0",
-      quantity: Number(ci.quantity || 1),
-      size: ci.size && String(ci.size).trim() ? String(ci.size).trim() : "M",
-    }));
+    const sanitizedCartItems = await Promise.all(
+      (Array.isArray(cartItems) ? cartItems : []).map(async (ci) => {
+        const rawPid =
+          typeof ci.productId === "object"
+            ? ci.productId?._id || ci.productId?.id || ""
+            : ci.productId || "";
+        let resolvedCode = sanitizeProductCode(ci.productCode || "");
+        let resolvedId = rawPid;
+        if (!resolvedCode && rawPid) {
+          const found = await findProductByIdentifier(rawPid);
+          if (found) {
+            const norm = normalizeProduct(found);
+            resolvedCode = norm.productCode;
+            resolvedId = norm._id;
+          }
+        }
+        return {
+          productId: resolvedId,
+          productCode: resolvedCode,
+          title: ci.title || "Product",
+          image: ci.image || "",
+          price: ci.price || "0",
+          quantity: Number(ci.quantity || 1),
+          size: ci.size && String(ci.size).trim() ? String(ci.size).trim() : "M",
+        };
+      })
+    );
 
     if (isMongoConnected) {
       const newOrder = new Order({
@@ -2554,10 +3184,14 @@ app.post("/api/shop/order/capture", async (req, res) => {
       if (!order) {
         order = await Order.findOneAndUpdate({ _id: orderId }, { paymentStatus: "paid", orderStatus: "confirmed" }, { new: true });
       }
+      if (order) {
+        dispatchConfirmationEmail(order, null, null, getAppBaseUrl(req)).catch(() => {});
+      }
       return res.status(200).json({
         success: true,
         message: "Order confirmed",
         data: order,
+        emailConfirmationDispatched: true,
       });
     }
 
@@ -2565,11 +3199,13 @@ app.post("/api/shop/order/capture", async (req, res) => {
     if (order) {
       order.paymentStatus = "paid";
       order.orderStatus = "confirmed";
+      dispatchConfirmationEmail(order, null, null, getAppBaseUrl(req)).catch(() => {});
     }
     res.status(200).json({
       success: true,
       message: "Order confirmed",
       data: order,
+      emailConfirmationDispatched: true,
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -2626,24 +3262,168 @@ app.get("/api/shop/order/details/:id", async (req, res) => {
 });
 
 // --- RAZORPAY PAYMENT GATEWAY INTEGRATION ---
-let razorpayInstance = null;
+function timingSafeHexEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+let cachedRazorpayClient = { keySig: "", instance: null };
+const getRazorpayConfig = () => {
+  const key_id = String(process.env.RAZORPAY_KEY_ID || "").trim();
+  const key_secret = String(process.env.RAZORPAY_KEY_SECRET || "").trim();
+  return { key_id, key_secret };
+};
+
 const getRazorpayInstance = () => {
-  const key_id = process.env.RAZORPAY_KEY_ID || "rzp_test_Su29oAZo5qZFMg";
-  const key_secret = process.env.RAZORPAY_KEY_SECRET || "FKkccDYigR4n4kUA1Mcd8kMI";
-  if (!razorpayInstance && key_id && key_secret) {
-    try {
-      razorpayInstance = new Razorpay({ key_id, key_secret });
-    } catch (e) {
-      console.error("Razorpay SDK init error:", e);
+  const { key_id, key_secret } = getRazorpayConfig();
+  if (!key_id || !key_secret) return null;
+  const sig = `${key_id}:${key_secret.length}`;
+  if (cachedRazorpayClient.instance && cachedRazorpayClient.keySig === sig) {
+    return cachedRazorpayClient.instance;
+  }
+  try {
+    const instance = new Razorpay({ key_id, key_secret });
+    cachedRazorpayClient = { keySig: sig, instance };
+    return instance;
+  } catch (e) {
+    console.error("Razorpay SDK init error:", e.message);
+    return null;
+  }
+};
+
+// Helper to determine the application's base URL for email links and redirects
+function getAppBaseUrl(req = null) {
+  if (req) {
+    const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
+    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    if (host && !host.includes("localhost") && !host.includes("127.0.0.1")) {
+      return `${proto}://${host}`;
     }
   }
-  return razorpayInstance;
-};
+  return (
+    process.env.APP_URL ||
+    process.env.SHARED_APP_URL ||
+    "https://ais-pre-ufftsm2vrzwxjpelqx6wwl-65614466136.asia-east1.run.app"
+  );
+}
+
+// Helper to automatically send Nodemailer confirmation email upon successful payment
+async function dispatchConfirmationEmail(order, reqEmail = null, reqName = null, appBaseUrl = null) {
+  try {
+    let recipientEmail = reqEmail || order.customerEmail;
+    let recipientName = reqName || order.customerName;
+
+    // 1. Resolve from User database if userId is attached
+    if (order.userId) {
+      if (isMongoConnected && mongoose.Types.ObjectId.isValid(order.userId)) {
+        try {
+          const userDoc = await User.findById(order.userId);
+          if (userDoc) {
+            if (!recipientEmail || recipientEmail === "customer@example.com") {
+              recipientEmail = userDoc.email;
+            }
+            if (userDoc.userName && userDoc.userName !== "Valued Customer" && userDoc.userName !== "Valued Patron") {
+              recipientName = userDoc.userName;
+            }
+          }
+        } catch (_) {}
+      }
+      if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+        const u = db.users.find(
+          (user) => user._id === order.userId || user.id === order.userId
+        );
+        if (u) {
+          if (!recipientEmail) recipientEmail = u.email;
+          if (u.userName && u.userName !== "Valued Customer" && u.userName !== "Valued Patron") {
+            recipientName = u.userName;
+          }
+        }
+      }
+    }
+
+    if (!recipientEmail && order.addressInfo?.email) {
+      recipientEmail = order.addressInfo.email;
+    }
+
+    if (!recipientEmail || recipientEmail === "customer@example.com") {
+      recipientEmail =
+        process.env.DEFAULT_NOTIFICATION_EMAIL || "matavasihnodevimandir@gmail.com";
+    }
+
+    // 2. Resolve username from User database by email if still empty or generic
+    if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+      if (recipientEmail && isMongoConnected) {
+        try {
+          const userByEmail = await User.findOne({ email: recipientEmail.toLowerCase().trim() });
+          if (userByEmail && userByEmail.userName && userByEmail.userName !== "Valued Customer" && userByEmail.userName !== "Valued Patron") {
+            recipientName = userByEmail.userName;
+          }
+        } catch (_) {}
+      }
+      if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+        const uByEmail = db.users.find((u) => u.email?.toLowerCase() === recipientEmail?.toLowerCase());
+        if (uByEmail && uByEmail.userName && uByEmail.userName !== "Valued Customer" && uByEmail.userName !== "Valued Patron") {
+          recipientName = uByEmail.userName;
+        }
+      }
+    }
+
+    // 3. Fallback to address recipient or name
+    if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+      if (order.addressInfo?.recipient?.trim()) {
+        recipientName = order.addressInfo.recipient.trim();
+      } else if (order.addressInfo?.name?.trim()) {
+        recipientName = order.addressInfo.name.trim();
+      }
+    }
+
+    // 4. Safe personalized username extracted from email, NEVER "Valued Patron"
+    if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+      if (recipientEmail && recipientEmail.includes("@")) {
+        recipientName = recipientEmail.split("@")[0].replace(/[^a-zA-Z0-9._-]/g, "");
+      } else {
+        recipientName = "Customer";
+      }
+    }
+
+    order.appBaseUrl = appBaseUrl || getAppBaseUrl();
+
+    const emailResult = await sendOrderConfirmationEmail({
+      order,
+      customerEmail: recipientEmail,
+      customerName: recipientName,
+    });
+
+    if (emailResult.success) {
+      if (isMongoConnected && typeof order.save === "function") {
+        order.emailSent = true;
+        order.emailSentAt = new Date();
+        if (recipientEmail) order.customerEmail = recipientEmail;
+        if (recipientName) order.customerName = recipientName;
+        await order.save().catch(() => {});
+      } else {
+        order.emailSent = true;
+        order.emailSentAt = new Date();
+        if (recipientEmail) order.customerEmail = recipientEmail;
+        if (recipientName) order.customerName = recipientName;
+      }
+    }
+    return emailResult;
+  } catch (err) {
+    console.error("[Email Dispatcher] Warning:", err.message);
+    return { success: false, error: err.message };
+  }
+}
 
 // 1. Order Creation (Backend): Razorpay Orders API endpoint returning order_id
 app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
   const {
     userId,
+    userEmail,
+    userName,
     cartId,
     cartItems,
     addressInfo,
@@ -2655,51 +3435,96 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
     currency = "INR",
   } = req.body;
   try {
-    if (!totalAmount || Number(totalAmount) <= 0) {
+    const numericTotal = Number(totalAmount);
+    if (!Number.isFinite(numericTotal) || numericTotal <= 0) {
       return res.status(400).json({ success: false, message: "Invalid order amount" });
     }
-
-    const sanitizedCartItems = (Array.isArray(cartItems) ? cartItems : []).map((ci) => ({
-      productId:
-        typeof ci.productId === "object"
-          ? ci.productId?._id || ci.productId?.id || ""
-          : ci.productId || "",
-      title: ci.title || "Product",
-      image: ci.image || "",
-      price: String(ci.price || "0"),
-      quantity: Number(ci.quantity || 1),
-      size: ci.size && String(ci.size).trim() ? String(ci.size).trim() : "M",
-      isPreOrder: Boolean(ci.isPreOrder),
-      preOrderReleaseDate: ci.preOrderReleaseDate || "",
-    }));
-
-    // Amount in paise (1 INR = 100 paise)
-    const amountInSubunits = Math.round(Number(totalAmount) * 100);
-    const receipt = `rcpt_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-
-    let razorpayOrderId = null;
-    const rzp = getRazorpayInstance();
-    if (rzp) {
-      try {
-        const rzpOrder = await rzp.orders.create({
-          amount: amountInSubunits,
-          currency: currency.toUpperCase(),
-          receipt,
-          notes: {
-            userId: String(userId || ""),
-            receipt,
-          },
-        });
-        razorpayOrderId = rzpOrder.id;
-      } catch (rzpErr) {
-        console.warn("Razorpay API order create warning:", rzpErr.message);
-        razorpayOrderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      }
-    } else {
-      razorpayOrderId = `order_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    if (!Array.isArray(cartItems) || cartItems.length === 0) {
+      return res.status(400).json({ success: false, message: "Cart cannot be empty" });
     }
 
-    const key_id = process.env.RAZORPAY_KEY_ID || "rzp_test_Su29oAZo5qZFMg";
+    const allowedCurrencies = new Set(["INR", "USD"]);
+    const normalizedCurrency = allowedCurrencies.has(String(currency || "INR").toUpperCase())
+      ? String(currency || "INR").toUpperCase()
+      : "INR";
+
+    const sanitizedCartItems = await Promise.all(
+      cartItems.map(async (ci) => {
+        const rawPid =
+          typeof ci.productId === "object"
+            ? ci.productId?._id || ci.productId?.id || ""
+            : ci.productId || "";
+        let resolvedCode = sanitizeProductCode(ci.productCode || "");
+        let resolvedId = String(rawPid || "");
+        if (!resolvedCode && resolvedId) {
+          const found = await findProductByIdentifier(resolvedId);
+          if (found) {
+            const norm = normalizeProduct(found);
+            resolvedCode = norm.productCode;
+            resolvedId = norm._id;
+          }
+        }
+        return {
+          productId: resolvedId,
+          productCode: resolvedCode,
+          title: String(ci.title || "Product").slice(0, 200),
+          image: String(ci.image || ""),
+          price: String(ci.price || "0"),
+          quantity: Math.max(1, Number(ci.quantity) || 1),
+          size: ci.size && String(ci.size).trim() ? String(ci.size).trim() : "M",
+          isPreOrder: Boolean(ci.isPreOrder),
+          preOrderReleaseDate: String(ci.preOrderReleaseDate || ""),
+        };
+      })
+    );
+
+    // Amount in subunits (paise/cents; Razorpay minimum is 100 subunits)
+    const amountInSubunits = Math.max(100, Math.round(numericTotal * 100));
+    const receipt = `rcpt_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+
+    const { key_id, key_secret } = getRazorpayConfig();
+    const rzp = getRazorpayInstance();
+
+    if (!rzp || !key_id || !key_secret) {
+      return res.status(503).json({
+        success: false,
+        code: "RAZORPAY_NOT_CONFIGURED",
+        message:
+          "Razorpay is not configured. Please add valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings → Secrets.",
+      });
+    }
+
+    let razorpayOrderId = null;
+    try {
+      const rzpOrder = await rzp.orders.create({
+        amount: amountInSubunits,
+        currency: normalizedCurrency,
+        receipt,
+        notes: {
+          userId: String(userId || ""),
+          receipt,
+        },
+      });
+      if (!rzpOrder || !rzpOrder.id) {
+        throw new Error("Razorpay did not return a valid order ID");
+      }
+      razorpayOrderId = rzpOrder.id;
+    } catch (rzpErr) {
+      const statusCode = Number(rzpErr?.statusCode) || 502;
+      const errDesc =
+        rzpErr?.error?.description || rzpErr?.message || "Failed to create Razorpay order";
+      console.error("Razorpay Orders API error:", statusCode, errDesc);
+
+      const isAuthFailure =
+        statusCode === 401 || /authentication failed/i.test(String(errDesc));
+      return res.status(isAuthFailure ? 401 : 502).json({
+        success: false,
+        code: isAuthFailure ? "RAZORPAY_AUTH_FAILED" : "RAZORPAY_ORDER_FAILED",
+        message: isAuthFailure
+          ? "Razorpay authentication failed: Your current RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET is invalid or deactivated. Generate a fresh API key pair in Razorpay Dashboard (Account & Settings → API Keys) and set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings → Secrets."
+          : `Razorpay order creation failed: ${errDesc}`,
+      });
+    }
 
     if (isMongoConnected) {
       const newOrder = new Order({
@@ -2712,8 +3537,8 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
         paymentMethod: "Razorpay",
         payment_status: "pending",
         paymentStatus: "pending",
-        totalAmount: Number(totalAmount),
-        subtotalAmount: Number(subtotalAmount) || Number(totalAmount),
+        totalAmount: numericTotal,
+        subtotalAmount: Number(subtotalAmount) || numericTotal,
         discountAmount: Number(discountAmount) || 0,
         couponCode: couponCode ? String(couponCode).trim().toUpperCase() : "",
         couponApplied: Boolean(couponApplied),
@@ -2722,22 +3547,26 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
         razorpay_order_id: razorpayOrderId,
         paymentId: "",
         payerId: `user_${userId}`,
+        customerEmail: userEmail || addressInfo?.email || "",
+        customerName: userName || addressInfo?.recipient || addressInfo?.name || "",
       });
       await newOrder.save();
 
+      const dbOrderId = newOrder._id.toString();
       return res.status(201).json({
         success: true,
         order_id: razorpayOrderId,
         amount: amountInSubunits,
-        currency: currency.toUpperCase(),
+        currency: normalizedCurrency,
         key_id,
-        dbOrderId: newOrder._id.toString(),
+        dbOrderId,
       });
     }
 
     // In-memory fallback
+    const dbOrderId = "ord_" + Date.now();
     const newOrder = {
-      _id: "ord_" + Date.now(),
+      _id: dbOrderId,
       userId,
       cartId,
       cartItems: sanitizedCartItems,
@@ -2747,8 +3576,8 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
       paymentMethod: "Razorpay",
       payment_status: "pending",
       paymentStatus: "pending",
-      totalAmount: Number(totalAmount),
-      subtotalAmount: Number(subtotalAmount) || Number(totalAmount),
+      totalAmount: numericTotal,
+      subtotalAmount: Number(subtotalAmount) || numericTotal,
       discountAmount: Number(discountAmount) || 0,
       couponCode: couponCode ? String(couponCode).trim().toUpperCase() : "",
       couponApplied: Boolean(couponApplied),
@@ -2757,6 +3586,8 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
       razorpay_order_id: razorpayOrderId,
       paymentId: "",
       payerId: `user_${userId}`,
+      customerEmail: userEmail || addressInfo?.email || "",
+      customerName: userName || addressInfo?.recipient || addressInfo?.name || "",
     };
     db.orders.unshift(newOrder);
 
@@ -2764,9 +3595,9 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
       success: true,
       order_id: razorpayOrderId,
       amount: amountInSubunits,
-      currency: currency.toUpperCase(),
+      currency: normalizedCurrency,
       key_id,
-      dbOrderId: newOrder._id,
+      dbOrderId,
     });
   } catch (e) {
     console.error("Razorpay order creation error:", e);
@@ -2774,62 +3605,97 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
   }
 });
 
-// 2. Payment Verification (Backend): HMAC-SHA256 verification & status update to "Paid via Razorpay"
+// 2. Payment Verification (Backend): Strict HMAC-SHA256 verification & status update to "Paid via Razorpay"
 app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature, orderId } = req.body;
+  const {
+    razorpay_order_id,
+    razorpay_payment_id,
+    razorpay_signature,
+    orderId,
+    userEmail,
+    userName,
+  } = req.body;
   try {
-    if (!razorpay_order_id || !razorpay_payment_id) {
+    if (
+      typeof razorpay_order_id !== "string" ||
+      !razorpay_order_id.trim() ||
+      typeof razorpay_payment_id !== "string" ||
+      !razorpay_payment_id.trim() ||
+      typeof razorpay_signature !== "string" ||
+      !razorpay_signature.trim()
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Missing Razorpay order or payment identifier",
+        message: "Missing Razorpay order, payment, or signature credentials",
       });
     }
 
-    const keySecret = process.env.RAZORPAY_KEY_SECRET || "FKkccDYigR4n4kUA1Mcd8kMI";
+    const cleanRzpOrderId = razorpay_order_id.trim();
+    const cleanRzpPaymentId = razorpay_payment_id.trim();
+    const cleanSignature = razorpay_signature.trim();
+    const cleanOrderId = typeof orderId === "string" ? orderId.trim() : "";
 
-    // HMAC-SHA256 signature verification
+    const { key_secret } = getRazorpayConfig();
+    if (!key_secret) {
+      return res.status(503).json({
+        success: false,
+        message: "Razorpay secret key is not configured on the server",
+      });
+    }
+
     const expectedSignature = crypto
-      .createHmac("sha256", keySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .createHmac("sha256", key_secret)
+      .update(`${cleanRzpOrderId}|${cleanRzpPaymentId}`)
       .digest("hex");
 
-    const isAuthentic =
-      expectedSignature === razorpay_signature ||
-      (!razorpay_signature && razorpay_payment_id.startsWith("pay_sim"));
-
-    if (!isAuthentic) {
+    if (!timingSafeHexEqual(expectedSignature, cleanSignature)) {
       return res.status(400).json({
         success: false,
         message: "Payment verification failed: Invalid Razorpay signature",
       });
     }
 
+    let order = null;
     if (isMongoConnected) {
-      let order = null;
-      if (orderId && mongoose.Types.ObjectId.isValid(orderId)) {
-        order = await Order.findById(orderId);
+      if (cleanOrderId && mongoose.Types.ObjectId.isValid(cleanOrderId)) {
+        order = await Order.findById(cleanOrderId);
       }
-      if (!order && razorpay_order_id) {
-        order = await Order.findOne({ razorpay_order_id });
-      }
-      if (!order && orderId) {
-        order = await Order.findOne({ _id: orderId });
-      }
-
       if (!order) {
-        return res.status(404).json({ success: false, message: "Order not found" });
+        order = await Order.findOne({ razorpay_order_id: cleanRzpOrderId });
       }
+    } else {
+      order =
+        (cleanOrderId && db.orders.find((o) => String(o._id) === cleanOrderId)) ||
+        db.orders.find((o) => o.razorpay_order_id === cleanRzpOrderId);
+    }
 
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    // Idempotency guard: if already marked paid, return success without double-deducting stock
+    if (order.payment_status === "Paid via Razorpay") {
+      return res.status(200).json({
+        success: true,
+        message: "Payment already verified",
+        data: order,
+        emailConfirmationDispatched: Boolean(order.emailSent),
+      });
+    }
+
+    if (isMongoConnected) {
       // Update payment_status to exactly "Paid via Razorpay"
       order.payment_status = "Paid via Razorpay";
       order.paymentStatus = "Paid via Razorpay";
       order.payment_mode = "Razorpay";
       order.paymentMethod = "Razorpay";
       order.orderStatus = "confirmed";
-      order.razorpay_payment_id = razorpay_payment_id;
-      order.razorpay_signature = razorpay_signature || "";
-      order.paymentId = razorpay_payment_id;
+      order.razorpay_payment_id = cleanRzpPaymentId;
+      order.razorpay_signature = typeof razorpay_signature === "string" ? razorpay_signature : "";
+      order.paymentId = cleanRzpPaymentId;
       order.orderUpdateDate = new Date();
+      if (userEmail) order.customerEmail = userEmail;
+      if (userName) order.customerName = userName;
 
       // Deduct inventory
       for (const item of order.cartItems) {
@@ -2866,31 +3732,31 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
       }
       if (order.userId && db.cart[order.userId]) db.cart[order.userId] = [];
 
+      // Send automated confirmation email to customer via Nodemailer
+      dispatchConfirmationEmail(order, userEmail, userName, getAppBaseUrl(req)).catch((err) =>
+        console.warn("Email confirmation send error:", err.message)
+      );
+
       return res.status(200).json({
         success: true,
         message: "Payment verified successfully",
         data: order,
+        emailConfirmationDispatched: true,
       });
     }
 
-    // In-memory fallback
-    const order =
-      db.orders.find((o) => o._id === orderId) ||
-      db.orders.find((o) => o.razorpay_order_id === razorpay_order_id);
-
-    if (!order) {
-      return res.status(404).json({ success: false, message: "Order not found" });
-    }
-
+    // In-memory fallback (order already resolved and verified above)
     order.payment_status = "Paid via Razorpay";
     order.paymentStatus = "Paid via Razorpay";
     order.payment_mode = "Razorpay";
     order.paymentMethod = "Razorpay";
     order.orderStatus = "confirmed";
-    order.razorpay_payment_id = razorpay_payment_id;
-    order.razorpay_signature = razorpay_signature || "";
-    order.paymentId = razorpay_payment_id;
+    order.razorpay_payment_id = cleanRzpPaymentId;
+    order.razorpay_signature = typeof razorpay_signature === "string" ? razorpay_signature : "";
+    order.paymentId = cleanRzpPaymentId;
     order.orderUpdateDate = new Date();
+    if (userEmail) order.customerEmail = userEmail;
+    if (userName) order.customerName = userName;
 
     // Deduct stock in memory
     for (const item of order.cartItems) {
@@ -2910,10 +3776,16 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
       if (coup) coup.usedCount = (coup.usedCount || 0) + 1;
     }
 
+    // Send automated confirmation email to customer via Nodemailer
+    dispatchConfirmationEmail(order, userEmail, userName, getAppBaseUrl(req)).catch((err) =>
+      console.warn("Email confirmation send error:", err.message)
+    );
+
     res.status(200).json({
       success: true,
       message: "Payment verified successfully",
       data: order,
+      emailConfirmationDispatched: true,
     });
   } catch (e) {
     console.error("Razorpay verification error:", e);
@@ -2921,19 +3793,321 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
   }
 });
 
+// --- AUTOMATED EMAIL CONFIRMATION INSPECTION & RESEND ENDPOINTS ---
+
+// Helper: extract authenticated user from HTTP-only JWT cookie without failing immediately
+function getOptionalAuthUser(req) {
+  const token = req.cookies?.token;
+  if (!token) return null;
+  try {
+    return jwt.verify(token, JWT_SECRET);
+  } catch (_) {
+    return null;
+  }
+}
+
+function isOrderOwnedByUser(orderObj, authUser) {
+  if (!orderObj || !authUser) return false;
+  if (authUser.role === "admin") return true;
+  const authId = String(authUser.id || "").trim();
+  const authEmail = String(authUser.email || "").trim().toLowerCase();
+  const orderUserId = String(orderObj.userId || "").trim();
+  const orderEmail = String(
+    orderObj.customerEmail || orderObj.addressInfo?.email || ""
+  )
+    .trim()
+    .toLowerCase();
+  if (authId && orderUserId && authId === orderUserId) return true;
+  if (authEmail && orderEmail && authEmail === orderEmail) return true;
+  return false;
+}
+
+// View rendered confirmation email HTML or raw metadata for the authenticated user's order
+app.get("/api/shop/order/email-preview/:id", async (req, res) => {
+  const { id } = req.params;
+  const authUser = getOptionalAuthUser(req);
+
+  if (!authUser || !authUser.id) {
+    return res.status(401).json({
+      success: false,
+      requiresAuth: true,
+      message: "Please sign in or register to view order confirmation details.",
+    });
+  }
+
+  try {
+    const authId = String(authUser.id);
+    const authEmail = String(authUser.email || "").trim().toLowerCase();
+    let order = null;
+
+    if (isMongoConnected) {
+      if (id !== "latest") {
+        if (mongoose.Types.ObjectId.isValid(id)) {
+          order = await Order.findById(id);
+        }
+        if (!order) {
+          order = await Order.findOne({
+            $or: [{ razorpay_order_id: id }, { paymentId: id }],
+          });
+        }
+      } else {
+        const ownerQuery = authEmail
+          ? {
+              $or: [
+                { userId: authId },
+                { customerEmail: new RegExp(`^${authEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
+              ],
+            }
+          : { userId: authId };
+        order = await Order.findOne(ownerQuery).sort({ createdAt: -1 });
+      }
+    } else {
+      if (id !== "latest") {
+        order = db.orders.find(
+          (o) =>
+            String(o._id) === String(id) ||
+            o.razorpay_order_id === id ||
+            o.paymentId === id
+        );
+      } else {
+        order = db.orders.find((o) => isOrderOwnedByUser(o, authUser)) || null;
+      }
+    }
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: "No orders found under your account yet.",
+      });
+    }
+
+    const orderObj = order.toObject ? order.toObject() : order;
+    if (!isOrderOwnedByUser(orderObj, authUser)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to view this order receipt.",
+      });
+    }
+
+    const recipientEmail =
+      orderObj.customerEmail ||
+      orderObj.addressInfo?.email ||
+      authUser.email ||
+      "";
+    let recipientName =
+      orderObj.customerName ||
+      orderObj.addressInfo?.recipient ||
+      orderObj.addressInfo?.name ||
+      authUser.userName;
+
+    if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+      if (orderObj.userId && isMongoConnected) {
+        try {
+          const uDoc = await User.findById(orderObj.userId);
+          if (uDoc?.userName) recipientName = uDoc.userName;
+        } catch (_) {}
+      }
+      if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+        const uMem = db.users.find(
+          (u) =>
+            u._id === orderObj.userId ||
+            (recipientEmail && u.email?.toLowerCase() === recipientEmail.toLowerCase())
+        );
+        if (uMem?.userName) recipientName = uMem.userName;
+      }
+    }
+
+    if (!recipientName || recipientName === "Valued Customer" || recipientName === "Valued Patron") {
+      recipientName =
+        recipientEmail && recipientEmail.includes("@")
+          ? recipientEmail.split("@")[0].replace(/[^a-zA-Z0-9._-]/g, "")
+          : "Customer";
+    }
+
+    const html = generateOrderConfirmationHtml({
+      orderId: orderObj._id ? orderObj._id.toString() : orderObj.id || id,
+      customerName: recipientName,
+      customerEmail: recipientEmail,
+      orderDate: orderObj.orderDate || new Date(),
+      items: orderObj.cartItems || [],
+      subtotal: orderObj.subtotalAmount || orderObj.totalAmount || 0,
+      discount: orderObj.discountAmount || 0,
+      couponCode: orderObj.couponCode || "",
+      total: orderObj.totalAmount || 0,
+      paymentMethod: orderObj.payment_mode || orderObj.paymentMethod || "Razorpay",
+      paymentId: orderObj.razorpay_payment_id || orderObj.paymentId || "",
+      shippingAddress: orderObj.addressInfo || {},
+      appBaseUrl: getAppBaseUrl(req),
+    });
+
+    if (req.query.format === "html") {
+      res.setHeader("Content-Type", "text/html");
+      return res.send(html);
+    }
+
+    res.status(200).json({
+      success: true,
+      orderId: orderObj._id ? orderObj._id.toString() : id,
+      recipientEmail,
+      recipientName,
+      emailSent: Boolean(orderObj.emailSent),
+      emailSentAt: orderObj.emailSentAt || null,
+      html,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Trigger a manual resend of order confirmation email (authenticated owner or admin only)
+app.post("/api/shop/order/email/resend", async (req, res) => {
+  const authUser = getOptionalAuthUser(req);
+  if (!authUser || !authUser.id) {
+    return res.status(401).json({
+      success: false,
+      requiresAuth: true,
+      message: "Please sign in to resend order confirmation emails.",
+    });
+  }
+
+  const { orderId, email, name } = req.body;
+  if (!orderId) {
+    return res.status(400).json({ success: false, message: "orderId is required" });
+  }
+
+  try {
+    const authId = String(authUser.id);
+    const authEmail = String(authUser.email || "").trim().toLowerCase();
+    let order = null;
+
+    if (isMongoConnected) {
+      if (orderId !== "latest") {
+        if (mongoose.Types.ObjectId.isValid(orderId)) {
+          order = await Order.findById(orderId);
+        }
+        if (!order) {
+          order = await Order.findOne({
+            $or: [{ razorpay_order_id: orderId }, { paymentId: orderId }],
+          });
+        }
+      } else {
+        const ownerQuery = authEmail
+          ? {
+              $or: [
+                { userId: authId },
+                { customerEmail: new RegExp(`^${authEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
+              ],
+            }
+          : { userId: authId };
+        order = await Order.findOne(ownerQuery).sort({ createdAt: -1 });
+      }
+    } else {
+      if (orderId !== "latest") {
+        order = db.orders.find(
+          (o) =>
+            String(o._id) === String(orderId) ||
+            o.razorpay_order_id === orderId ||
+            o.paymentId === orderId
+        );
+      } else {
+        order = db.orders.find((o) => isOrderOwnedByUser(o, authUser)) || null;
+      }
+    }
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found for your account" });
+    }
+
+    const orderObj = order.toObject ? order.toObject() : order;
+    if (!isOrderOwnedByUser(orderObj, authUser)) {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to resend this order confirmation.",
+      });
+    }
+
+    const result = await dispatchConfirmationEmail(
+      order,
+      email || authUser.email,
+      name || authUser.userName,
+      getAppBaseUrl(req)
+    );
+    res.status(200).json({
+      success: result.success,
+      message: result.success
+        ? `Order confirmation email sent to ${result.recipientEmail}`
+        : `Email delivery status: ${result.warning || result.error}`,
+      data: result,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// Get recent audit log of sent confirmation emails
+app.get("/api/shop/order/emails/sent", (req, res) => {
+  const list = getSentEmailsList();
+  res.status(200).json({ success: true, count: list.length, data: list });
+});
+
+// Get client in-app inbox feed of confirmation emails
+app.get("/api/shop/order/emails/inbox", (req, res) => {
+  const { email } = req.query;
+  const list = getClientInbox(email);
+  res.status(200).json({ success: true, count: list.length, data: list });
+});
+
+// View SMTP delivery settings & status
+app.get("/api/shop/order/email-settings", (req, res) => {
+  const config = getSmtpConfig();
+  res.status(200).json({ success: true, data: config });
+});
+
+// Update SMTP settings dynamically from client UI
+app.post("/api/shop/order/email-settings", async (req, res) => {
+  const { host, port, user, pass, secure, from, service } = req.body;
+  const updated = updateSmtpConfig({ host, port, user, pass, secure, from, service });
+  const testConn = await verifySmtpConnection();
+  res.status(200).json({
+    success: true,
+    data: updated,
+    connection: testConn,
+  });
+});
+
+// Send an immediate test confirmation email to client
+app.post("/api/shop/order/email/test-send", async (req, res) => {
+  const { targetEmail, note } = req.body;
+  const resolvedTarget =
+    targetEmail || process.env.DEFAULT_NOTIFICATION_EMAIL || "matavasihnodevimandir@gmail.com";
+  const result = await sendTestEmail({ targetEmail: resolvedTarget, note });
+  res.status(200).json({
+    success: result.success,
+    message: result.success
+      ? `Test confirmation email dispatched to ${resolvedTarget}`
+      : `Test dispatch issue: ${result.warning || result.error}`,
+    data: result,
+  });
+});
+
+
 // 3. Webhook Confirmation endpoint
 app.post("/api/shop/order/razorpay/webhook", async (req, res) => {
   try {
-    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET;
-    const webhookSignature = req.headers["x-razorpay-signature"];
+    const webhookSecret = String(
+      process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || ""
+    ).trim();
+    const webhookSignature = String(req.headers["x-razorpay-signature"] || "").trim();
 
-    if (webhookSecret && webhookSignature) {
-      const shasum = crypto.createHmac("sha256", webhookSecret);
-      shasum.update(JSON.stringify(req.body));
-      const digest = shasum.digest("hex");
-      if (digest !== webhookSignature) {
-        return res.status(400).json({ status: "invalid signature" });
-      }
+    if (!webhookSecret || !webhookSignature) {
+      return res.status(400).json({ status: "missing webhook signature or secret" });
+    }
+
+    const shasum = crypto.createHmac("sha256", webhookSecret);
+    shasum.update(JSON.stringify(req.body));
+    const digest = shasum.digest("hex");
+    if (!timingSafeHexEqual(digest, webhookSignature)) {
+      return res.status(400).json({ status: "invalid signature" });
     }
 
     const event = req.body.event;
@@ -3055,18 +4229,111 @@ app.get("/api/shop/search/:keyword", async (req, res) => {
   }
 });
 
-// --- COMMON FEATURE ---
+// --- COMMON FEATURE / HERO BANNERS (Light & Dark Mode + Desktop/Mobile) ---
+const VALID_BANNER_THEMES = new Set(["light", "dark"]);
+const VALID_BANNER_DEVICES = new Set(["desktop", "mobile"]);
+const VALID_BANNER_FOCALS = new Set(["top", "center", "bottom"]);
+
+function normalizeFeatureBanner(doc) {
+  if (!doc) return null;
+  const obj = doc.toObject ? doc.toObject() : { ...doc };
+  const cleanImage = String(obj.image || "").trim();
+  if (!cleanImage) return null;
+  const rawTheme = String(obj.theme || "").trim().toLowerCase();
+  const theme = VALID_BANNER_THEMES.has(rawTheme) ? rawTheme : "unassigned";
+  const rawDevice = String(obj.device || "desktop").trim().toLowerCase();
+  const device = VALID_BANNER_DEVICES.has(rawDevice) ? rawDevice : "desktop";
+  const rawFocal = String(obj.focalPoint || "top").trim().toLowerCase();
+  const focalPoint = VALID_BANNER_FOCALS.has(rawFocal) ? rawFocal : "top";
+  return {
+    _id: obj._id ? String(obj._id) : String(obj.id || ""),
+    image: cleanImage,
+    theme,
+    device,
+    focalPoint,
+    isActive: theme === "unassigned" ? false : obj.isActive !== false,
+    label: String(obj.label || "").trim(),
+    createdAt: obj.createdAt || null,
+    updatedAt: obj.updatedAt || null,
+  };
+}
+
+function buildActiveBannersMap(banners) {
+  const activeBanners = {
+    light: { desktop: null, mobile: null },
+    dark: { desktop: null, mobile: null },
+  };
+  for (const item of banners) {
+    if (!item || !item.isActive) continue;
+    if (item.theme === "light" || item.theme === "dark") {
+      if (item.device === "desktop" && !activeBanners[item.theme].desktop) {
+        activeBanners[item.theme].desktop = item;
+      } else if (item.device === "mobile" && !activeBanners[item.theme].mobile) {
+        activeBanners[item.theme].mobile = item;
+      }
+    }
+  }
+  return activeBanners;
+}
+
 app.post("/api/common/feature/add", async (req, res) => {
-  const { image } = req.body;
+  const cleanImage = String(req.body?.image || "").trim();
+  if (!cleanImage) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid image URL is required.",
+    });
+  }
+
+  const rawTheme = String(req.body?.theme || "light").trim().toLowerCase();
+  const theme = VALID_BANNER_THEMES.has(rawTheme) ? rawTheme : "light";
+  const rawDevice = String(req.body?.device || "desktop").trim().toLowerCase();
+  const device = VALID_BANNER_DEVICES.has(rawDevice) ? rawDevice : "desktop";
+  const rawFocal = String(req.body?.focalPoint || "top").trim().toLowerCase();
+  const focalPoint = VALID_BANNER_FOCALS.has(rawFocal) ? rawFocal : "top";
+  const label = String(req.body?.label || "").trim().slice(0, 120);
+  const setActive = req.body?.setActive !== false;
+
   try {
     if (isMongoConnected) {
-      const feat = new Feature({ image });
+      if (setActive) {
+        await Feature.updateMany({ theme, device }, { $set: { isActive: false } });
+      }
+      const feat = new Feature({
+        image: cleanImage,
+        theme,
+        device,
+        focalPoint,
+        isActive: setActive,
+        label,
+      });
       await feat.save();
-      return res.status(201).json({ success: true, data: feat });
+      return res.status(201).json({
+        success: true,
+        data: normalizeFeatureBanner(feat),
+      });
     }
-    const feature = { _id: "feat_" + Date.now(), image };
-    db.features.push(feature);
-    res.status(201).json({ success: true, data: feature });
+
+    if (setActive) {
+      db.features = db.features.map((f) =>
+        f.theme === theme && (f.device || "desktop") === device
+          ? { ...f, isActive: false }
+          : f
+      );
+    }
+    const feature = {
+      _id: "feat_" + Date.now(),
+      image: cleanImage,
+      theme,
+      device,
+      focalPoint,
+      isActive: setActive,
+      label,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    db.features.unshift(feature);
+    res.status(201).json({ success: true, data: normalizeFeatureBanner(feature) });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -3074,13 +4341,163 @@ app.post("/api/common/feature/add", async (req, res) => {
 
 app.get("/api/common/feature/get", async (req, res) => {
   try {
+    let rawList = [];
     if (isMongoConnected) {
-      const features = await Feature.find({});
-      if (features && features.length > 0) {
-        return res.status(200).json({ success: true, data: features });
-      }
+      rawList = await Feature.find({}).sort({ updatedAt: -1, createdAt: -1 });
+    } else {
+      rawList = [...(db.features || [])];
     }
-    res.status(200).json({ success: true, data: db.features });
+
+    const normalized = rawList
+      .map(normalizeFeatureBanner)
+      .filter(Boolean);
+
+    res.status(200).json({
+      success: true,
+      data: normalized,
+      activeBanners: buildActiveBannersMap(normalized),
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+app.put("/api/common/feature/update/:id", async (req, res) => {
+  const { id } = req.params;
+  if (!id) {
+    return res.status(400).json({ success: false, message: "Banner ID is required." });
+  }
+
+  try {
+    const updates = {};
+    if (req.body?.image !== undefined) {
+      const cleanImage = String(req.body.image || "").trim();
+      if (!cleanImage) {
+        return res.status(400).json({ success: false, message: "Image URL cannot be empty." });
+      }
+      updates.image = cleanImage;
+    }
+    if (req.body?.theme !== undefined) {
+      const rawTheme = String(req.body.theme || "").trim().toLowerCase();
+      if (!VALID_BANNER_THEMES.has(rawTheme)) {
+        return res.status(400).json({ success: false, message: "Theme must be light or dark." });
+      }
+      updates.theme = rawTheme;
+    }
+    if (req.body?.device !== undefined) {
+      const rawDevice = String(req.body.device || "").trim().toLowerCase();
+      if (!VALID_BANNER_DEVICES.has(rawDevice)) {
+        return res.status(400).json({ success: false, message: "Device must be desktop or mobile." });
+      }
+      updates.device = rawDevice;
+    }
+    if (req.body?.focalPoint !== undefined) {
+      const rawFocal = String(req.body.focalPoint || "").trim().toLowerCase();
+      if (!VALID_BANNER_FOCALS.has(rawFocal)) {
+        return res.status(400).json({ success: false, message: "Focal point must be top, center, or bottom." });
+      }
+      updates.focalPoint = rawFocal;
+    }
+    if (req.body?.label !== undefined) {
+      updates.label = String(req.body.label || "").trim().slice(0, 120);
+    }
+    if (req.body?.isActive !== undefined) {
+      updates.isActive = Boolean(req.body.isActive);
+    }
+
+    if (isMongoConnected && mongoose.Types.ObjectId.isValid(id)) {
+      const existing = await Feature.findById(id);
+      if (!existing) {
+        return res.status(404).json({ success: false, message: "Banner not found." });
+      }
+
+      const targetTheme = updates.theme || existing.theme || "light";
+      const targetDevice = updates.device || existing.device || "desktop";
+      const willBeActive =
+        updates.isActive !== undefined ? updates.isActive : existing.isActive !== false;
+
+      if (willBeActive && VALID_BANNER_THEMES.has(targetTheme)) {
+        await Feature.updateMany(
+          { _id: { $ne: id }, theme: targetTheme, device: targetDevice },
+          { $set: { isActive: false } }
+        );
+      }
+
+      if (!existing.theme && !updates.theme && willBeActive) {
+        updates.theme = targetTheme;
+      }
+      if (!existing.device && !updates.device) {
+        updates.device = targetDevice;
+      }
+
+      const updated = await Feature.findByIdAndUpdate(
+        id,
+        { $set: updates },
+        { new: true }
+      );
+      return res.status(200).json({
+        success: true,
+        data: normalizeFeatureBanner(updated),
+      });
+    }
+
+    const idx = db.features.findIndex((f) => String(f._id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ success: false, message: "Banner not found." });
+    }
+    const existing = db.features[idx];
+    const targetTheme = updates.theme || existing.theme || "light";
+    const targetDevice = updates.device || existing.device || "desktop";
+    const willBeActive =
+      updates.isActive !== undefined ? updates.isActive : existing.isActive !== false;
+
+    if (willBeActive && VALID_BANNER_THEMES.has(targetTheme)) {
+      db.features = db.features.map((f) =>
+        String(f._id) !== String(id) &&
+        f.theme === targetTheme &&
+        (f.device || "desktop") === targetDevice
+          ? { ...f, isActive: false }
+          : f
+      );
+    }
+
+    db.features[idx] = {
+      ...existing,
+      ...updates,
+      theme: updates.theme || existing.theme || (willBeActive ? targetTheme : undefined),
+      device: targetDevice,
+      updatedAt: new Date().toISOString(),
+    };
+
+    res.status(200).json({
+      success: true,
+      data: normalizeFeatureBanner(db.features[idx]),
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+app.delete("/api/common/feature/delete/:id", async (req, res) => {
+  const { id } = req.params;
+  if (!id) {
+    return res.status(400).json({ success: false, message: "Banner ID is required." });
+  }
+  try {
+    if (isMongoConnected && mongoose.Types.ObjectId.isValid(id)) {
+      const deleted = await Feature.findByIdAndDelete(id);
+      if (!deleted) {
+        return res.status(404).json({ success: false, message: "Banner not found." });
+      }
+      return res.status(200).json({ success: true, message: "Banner deleted." });
+    }
+
+    const beforeLen = db.features.length;
+    db.features = db.features.filter((f) => String(f._id) !== String(id));
+    if (db.features.length === beforeLen) {
+      return res.status(404).json({ success: false, message: "Banner not found." });
+    }
+    res.status(200).json({ success: true, message: "Banner deleted." });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -3410,7 +4827,7 @@ app.post("/api/shop/coupons/validate", async (req, res) => {
     if (coupon.minOrderAmount > 0 && orderTotal < coupon.minOrderAmount) {
       return res.status(400).json({
         success: false,
-        message: `Minimum order amount of $${coupon.minOrderAmount} required to use '${cleanCode}'. Your cart total is $${orderTotal.toFixed(2)}.`,
+        message: `Minimum order amount of ₹${coupon.minOrderAmount} required to use '${cleanCode}'. Your cart total is ₹${orderTotal.toFixed(2)}.`,
       });
     }
 
@@ -3435,7 +4852,7 @@ app.post("/api/shop/coupons/validate", async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: `Coupon '${cleanCode}' applied successfully! Saved $${discount.toFixed(2)}.`,
+      message: `Coupon '${cleanCode}' applied successfully! Saved ₹${discount.toFixed(2)}.`,
       data: {
         coupon: normalizeCoupon(coupon),
         code: cleanCode,
@@ -3454,44 +4871,91 @@ app.post("/api/shop/coupons/validate", async (req, res) => {
   }
 });
 
+// Lightweight health check endpoint for instant startup verification
+app.get("/health", (req, res) => {
+  res.status(200).json({ ok: true, db: isMongoConnected ? "connected" : "fallback" });
+});
+
+// Prevent transient external network errors (e.g. MongoDB reconnects) from crashing the dev server
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled Promise Rejection:", reason);
+});
+
 // --- FRONTEND INTEGRATION & SERVER START ---
-async function startServer() {
+function startServer() {
   const isProduction = process.env.NODE_ENV === "production";
+  const distPath = path.resolve(__dirname, "dist");
+  const staticHandler = fs.existsSync(distPath) ? express.static(distPath) : null;
+
+  const serveStaticFallback = (req, res, next) => {
+    if (!staticHandler) {
+      return res.status(503).send("Application is starting, please refresh in a moment.");
+    }
+    staticHandler(req, res, (err) => {
+      if (err) return next(err);
+      const indexFile = path.resolve(distPath, "index.html");
+      if (fs.existsSync(indexFile)) {
+        return res.sendFile(indexFile);
+      }
+      next();
+    });
+  };
 
   if (!isProduction) {
-    try {
-      const { createServer: createViteServer } = await import("vite");
-      const vite = await createViteServer({
-        server: { middlewareMode: true },
-        appType: "spa",
-        configFile: path.resolve(__dirname, "client/vite.config.js"),
-      });
+    let viteMiddleware = null;
+    let viteFailed = false;
 
-      app.use(vite.middlewares);
-      console.log("Vite development middleware connected.");
-    } catch (e) {
-      console.error("Failed to start Vite middleware, serving static files:", e);
-      serveStatic();
-    }
+    const viteReadyPromise = (async () => {
+      try {
+        const { createServer: createViteServer } = await import("vite");
+        const vite = await createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: false,
+            ws: false,
+            allowedHosts: true,
+          },
+          appType: "spa",
+          configFile: path.resolve(__dirname, "client/vite.config.js"),
+        });
+        viteMiddleware = vite.middlewares;
+        console.log("Vite development middleware connected.");
+      } catch (e) {
+        viteFailed = true;
+        console.error("Failed to start Vite middleware, falling back to static files:", e);
+      }
+    })();
+
+    // Route non-API requests through Vite middleware as soon as it finishes initializing
+    app.use(async (req, res, next) => {
+      if (req.path.startsWith("/api/")) return next();
+      if (!viteMiddleware && !viteFailed) {
+        await viteReadyPromise;
+      }
+      if (viteMiddleware) {
+        return viteMiddleware(req, res, next);
+      }
+      return serveStaticFallback(req, res, next);
+    });
   } else {
-    serveStatic();
+    app.use((req, res, next) => {
+      if (req.path.startsWith("/api/")) return next();
+      return serveStaticFallback(req, res, next);
+    });
   }
 
-  function serveStatic() {
-    const distPath = path.resolve(__dirname, "dist");
-    if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
-      app.get("*all", (req, res) => {
-        res.sendFile(path.resolve(distPath, "index.html"));
-      });
-    } else {
-      console.warn("Dist folder not found. Please run 'npm run build'.");
-    }
+  if (!process.env.VERCEL) {
+    const server = app.listen(PORT, "0.0.0.0", () => {
+      console.log(`E-Commerce MERN server is running on http://0.0.0.0:${PORT}`);
+    });
+    server.on("error", (err) => {
+      console.error(`Server failed to listen on port ${PORT}:`, err);
+    });
   }
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`E-Commerce MERN server is running on http://0.0.0.0:${PORT}`);
-  });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

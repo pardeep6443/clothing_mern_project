@@ -80,10 +80,13 @@ const OrderSchema = new mongoose.Schema(
     },
     paymentId: String,
     payerId: String,
-    // Razorpay specific gateway transaction IDs
     razorpay_order_id: String,
     razorpay_payment_id: String,
     razorpay_signature: String,
+    customerEmail: { type: String, default: "" },
+    customerName: { type: String, default: "" },
+    emailSent: { type: Boolean, default: false },
+    emailSentAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

@@ -15,9 +15,12 @@ export default defineConfig({
   },
   server: {
     host: "0.0.0.0",
+    allowedHosts: true,
     fs: {
       strict: false,
     },
+    hmr: false,
+    ws: false,
   },
   plugins: [tailwindcss(), react()],
   resolve: {

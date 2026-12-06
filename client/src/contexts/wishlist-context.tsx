@@ -229,7 +229,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
 
   const addItem = async (item: WishlistItem) => {
     if (state.items.find(wishlistItem => String(wishlistItem.id) === String(item.id))) {
-      toast({ title: 'Already in your Wishlist', description: `${item.name} is already saved.` });
+      toast({ title: 'Already in your Saved items', description: `${item.name} is already saved.` });
       return;
     }
 
@@ -241,7 +241,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("daylight_guest_wishlist", JSON.stringify(updated));
       } catch (_) {}
       toast({
-        title: 'Saved to Wishlist',
+        title: 'Saved',
         description: `${item.name} saved. Sign in at checkout to keep it forever.`,
       });
       return;
@@ -250,7 +250,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     // Optimistic UI state update
     dispatch({ type: 'ADD_ITEM', payload: item });
     toast({
-      title: 'Saved to Wishlist',
+      title: 'Saved',
       description: `${item.name} has been added to your saved pieces across all devices.`,
     });
 
@@ -292,8 +292,8 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
   const removeItem = async (id: string, name?: string) => {
     dispatch({ type: 'REMOVE_ITEM', payload: id });
     toast({
-      title: 'Removed from Wishlist',
-      description: name ? `${name} has been removed.` : 'Item removed from your wishlist.',
+      title: 'Removed from Saved',
+      description: name ? `${name} has been removed.` : 'Item removed from your saved items.',
     });
 
     if (!isAuthenticated || !userId) {
@@ -348,14 +348,14 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.removeItem("daylight_guest_wishlist");
       } catch (_) {}
-      toast({ title: 'Wishlist Cleared', description: 'All saved items have been removed.' });
+      toast({ title: 'Saved Items Cleared', description: 'All saved items have been removed.' });
       return;
     }
 
     if (userId) {
       localStorage.removeItem(`wishlist_${userId}`);
     }
-    toast({ title: 'Wishlist Cleared', description: 'All saved items have been removed from your account.' });
+    toast({ title: 'Saved Items Cleared', description: 'All saved items have been removed from your account.' });
 
     if (userId) {
       try {

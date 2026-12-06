@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import { categoryOptionsMap } from "@/config";
 import { motion, AnimatePresence } from "framer-motion";
-import { Eye, ShoppingBag, ChevronLeft, ChevronRight, Images, Heart } from "lucide-react";
+import { Eye, ShoppingBag, ChevronLeft, ChevronRight, Images, Heart, Bookmark } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useWishlist } from "@/contexts/wishlist-context";
 import { useSelector } from "react-redux";
@@ -102,13 +102,17 @@ function ShoppingProductTile({
   // Extract all images array safely
   let productImages = [];
   if (Array.isArray(product?.images) && product.images.length > 0) {
-    productImages = product.images.map((img) => (typeof img === "string" ? img : img?.url)).filter(Boolean);
+    productImages = product.images
+      .map((img) => String(typeof img === "string" ? img : img?.url || "").trim())
+      .filter(Boolean);
   } else if (Array.isArray(product?.image) && product.image.length > 0) {
-    productImages = product.image.map((img) => (typeof img === "string" ? img : img?.url)).filter(Boolean);
-  } else if (typeof product?.image === "string" && product.image) {
-    productImages = [product.image];
-  } else if (product?.image?.url) {
-    productImages = [product.image.url];
+    productImages = product.image
+      .map((img) => String(typeof img === "string" ? img : img?.url || "").trim())
+      .filter(Boolean);
+  } else if (typeof product?.image === "string" && product.image.trim()) {
+    productImages = [product.image.trim()];
+  } else if (typeof product?.image?.url === "string" && product.image.url.trim()) {
+    productImages = [product.image.url.trim()];
   }
 
   if (productImages.length === 0) {
@@ -218,7 +222,7 @@ function ShoppingProductTile({
 
   return (
     <div
-      className="w-full max-w-sm mx-auto group bg-white dark:bg-[#121214] border border-[#EBEBEB] dark:border-[#27272A] hover:border-[#111111] dark:hover:border-white transition-all duration-300 flex flex-col justify-between"
+      className="w-full h-full group bg-white dark:bg-[#121214] border border-[#EBEBEB] dark:border-[#27272A] hover:border-[#111111] dark:hover:border-white transition-all duration-300 flex flex-col justify-between"
       onMouseEnter={() => {
         setIsHovered(true);
         // Optional hover effect: if there's a 2nd image and at index 0, transition smoothly
@@ -259,6 +263,7 @@ function ShoppingProductTile({
                 <img
                   src={activeImage}
                   alt={product?.title || "Maison Creation"}
+                  referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center"
                   loading="lazy"
                 />
@@ -284,20 +289,20 @@ function ShoppingProductTile({
               </span>
             ) : null}
 
-            {/* Wishlist Floating Button */}
+            {/* Saved Floating Button */}
             {showWishlist && (
               <button
                 type="button"
                 onClick={handleWishlistClick}
                 className="absolute top-3 right-3 z-20 w-8 h-8 rounded-full bg-white/90 dark:bg-black/90 hover:bg-white dark:hover:bg-black text-[#111111] dark:text-white border border-[#E5E5E5] dark:border-[#27272A] flex items-center justify-center shadow-xs transition-transform active:scale-90"
-                title={inWishlist ? "Remove from Wishlist" : "Save to Wishlist"}
-                aria-label={inWishlist ? "Remove from Wishlist" : "Save to Wishlist"}
+                title={inWishlist ? "Remove from Saved" : "Save to Saved"}
+                aria-label={inWishlist ? "Remove from Saved" : "Save to Saved"}
               >
-                <Heart
+                <Bookmark
                   className={`w-4 h-4 transition-colors ${
                     inWishlist
-                      ? "fill-red-500 text-red-500"
-                      : "text-[#111111] dark:text-white hover:text-red-500"
+                      ? "fill-[#111111] dark:fill-white text-[#111111] dark:text-white"
+                      : "text-[#111111] dark:text-white hover:text-black dark:hover:text-white"
                   }`}
                 />
               </button>
@@ -392,7 +397,7 @@ function ShoppingProductTile({
             </h3>
           </div>
 
-          <div className="flex items-center justify-center gap-2 pt-1 font-sans text-xs">
+          <div className="flex items-center justify-center gap-2 pt-1 font-mono tabular-nums text-xs">
             <span
               className={`${
                 product?.salePrice > 0
@@ -400,11 +405,11 @@ function ShoppingProductTile({
                   : "text-[#111111] dark:text-[#EDEDED] font-medium tracking-wider"
               }`}
             >
-              ${product?.price}
+              ₹{product?.price}
             </span>
             {product?.salePrice > 0 ? (
               <span className="text-[#111111] dark:text-[#EDEDED] font-medium tracking-wider">
-                ${product?.salePrice}
+                ₹{product?.salePrice}
               </span>
             ) : null}
           </div>

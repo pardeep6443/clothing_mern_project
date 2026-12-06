@@ -23,7 +23,9 @@ import { Skeleton } from "./components/ui/skeleton.jsx";
 import PaymentSuccessPage from "./pages/shopping-view/payment-success.jsx";
 import SearchProducts from "./pages/shopping-view/search.jsx";
 import ShoppingWishlist from "./pages/shopping-view/wishlist.jsx";
+import ShoppingOrderTracking from "./pages/shopping-view/order-tracking.jsx";
 import ProductDetailsDialog from "./components/shopping-view/product-details.jsx";
+import ProductExperiencePage from "./pages/shopping-view/product-experience.jsx";
 import SiteLoader from "./components/common/site-loader.jsx";
 import AmbientBackground from "./components/common/ambient-background.jsx";
 import ScrollToTop from "./components/common/scroll-to-top.jsx";
@@ -108,12 +110,24 @@ function App() {
             <Route path="payment-success" element={<PaymentSuccessPage />} />
             <Route path="search" element={<SearchProducts />} />
             <Route path="wishlist" element={<ShoppingWishlist />} />
+            <Route path="order-tracking" element={<ShoppingOrderTracking />} />
+            <Route path="track-order" element={<ShoppingOrderTracking />} />
+            <Route path="experience/:productId" element={<ProductExperiencePage />} />
+            <Route path="experience" element={<ProductExperiencePage />} />
           </Route>
 
           <Route path="/wishlist" element={<Navigate to="/shop/wishlist" replace />} />
           <Route path="/orders" element={<Navigate to="/shop/account" replace />} />
           <Route path="/account" element={<Navigate to="/shop/account" replace />} />
+          <Route path="/order-tracking" element={<Navigate to="/shop/order-tracking" replace />} />
+          <Route path="/track-order" element={<Navigate to="/shop/order-tracking" replace />} />
           <Route path="/payment-success" element={<Navigate to="/shop/payment-success" replace />} />
+
+          {/* Dedicated VIP Customer Runway & QR Experience Routes */}
+          <Route path="/experience/:productId" element={<ProductExperiencePage />} />
+          <Route path="/experience" element={<ProductExperiencePage />} />
+          <Route path="/runway/:productId" element={<ProductExperiencePage />} />
+          <Route path="/runway" element={<ProductExperiencePage />} />
 
           <Route
             path="/product/:productId"

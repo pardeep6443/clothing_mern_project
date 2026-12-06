@@ -2,8 +2,9 @@ import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { SheetContent, SheetHeader, SheetTitle } from "../ui/sheet";
 import UserCartItemsContent from "./cart-items-content";
-import { ArrowRight, Lock } from "lucide-react";
+import { ArrowRight, Lock, CheckCircle2 } from "lucide-react";
 import { useToast } from "../ui/use-toast";
+import { getStoredBrowserAddress } from "@/lib/browser-address-helper";
 
 function UserCartWrapper({ cartItems, setOpenCartSheet }) {
   const navigate = useNavigate();
@@ -86,7 +87,7 @@ function UserCartWrapper({ cartItems, setOpenCartSheet }) {
         <div className="space-y-1.5 font-sans">
           <div className="flex justify-between items-center text-xs text-[#767676] dark:text-[#A1A1AA]">
             <span className="uppercase tracking-[0.15em]">Subtotal</span>
-            <span className="font-medium text-[#111111] dark:text-[#EDEDED]">${totalCartAmount.toFixed(2)}</span>
+            <span className="font-medium text-[#111111] dark:text-[#EDEDED]">₹{totalCartAmount.toFixed(2)}</span>
           </div>
           <div className="flex justify-between items-center text-xs text-[#767676] dark:text-[#A1A1AA]">
             <span className="uppercase tracking-[0.15em]">Boutique Packaging</span>
@@ -94,7 +95,7 @@ function UserCartWrapper({ cartItems, setOpenCartSheet }) {
           </div>
           <div className="flex justify-between items-center pt-2 border-t border-[#F0F0F0] dark:border-[#27272A]">
             <span className="text-xs uppercase tracking-[0.2em] text-[#111111] dark:text-[#EDEDED] font-medium">ESTIMATED TOTAL</span>
-            <span className="text-xl font-medium text-[#111111] dark:text-[#EDEDED]">${totalCartAmount.toFixed(2)}</span>
+            <span className="text-xl font-medium text-[#111111] dark:text-[#EDEDED]">₹{totalCartAmount.toFixed(2)}</span>
           </div>
         </div>
 
@@ -104,6 +105,19 @@ function UserCartWrapper({ cartItems, setOpenCartSheet }) {
             <span>Bag will be saved and waiting when you sign in at checkout</span>
           </div>
         )}
+
+        {(() => {
+          const stored = getStoredBrowserAddress();
+          if (stored && stored.address) {
+            return (
+              <div className="flex items-center gap-1.5 text-[10px] text-emerald-800 dark:text-emerald-300 font-mono tracking-wide bg-emerald-50 dark:bg-emerald-950/30 px-2.5 py-1.5 border border-emerald-200 dark:border-emerald-900/50 rounded">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">Saved Destination: {stored.city || stored.address} (Auto-applied)</span>
+              </div>
+            );
+          }
+          return null;
+        })()}
 
         <p className="text-[10px] font-sans text-[#767676] dark:text-[#A1A1AA] tracking-wider uppercase leading-relaxed">
           Complimentary boutique shipping and luxury art of gifting included.

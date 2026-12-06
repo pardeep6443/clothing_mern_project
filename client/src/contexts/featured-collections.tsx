@@ -47,11 +47,13 @@ export function FeaturedCollections() {
               >
                 <a href={collection.path} className="block">
                   <div className="relative aspect-[4/3] rounded-2xl overflow-hidden mb-6">
-                    <img
-                      src={collection.image}
-                      alt={collection.name}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                    />
+                    {collection.image?.trim() && (
+                      <img
+                        src={collection.image.trim()}
+                        alt={collection.name}
+                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                      />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                     
                     {/* Overlay Content */}
@@ -102,11 +104,13 @@ export function FeaturedCollections() {
             >
               <a href="/shop/listing" className="block">
                 <div className="relative aspect-[4/3] rounded-2xl overflow-hidden mb-4">
-                  <img
-                    src={collection.image}
-                    alt={collection.name}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                  />
+                  {collection.image?.trim() && (
+                    <img
+                      src={collection.image.trim()}
+                      alt={collection.name}
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                    />
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
                   
                   <div className="absolute bottom-4 left-4 right-4">

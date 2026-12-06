@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axios from "axios";
 import { API_URL } from "@/config/api";
+import { logoutUser } from "@/store/auth-slice";
 
 const initialState = {
   approvalURL: null,
@@ -91,6 +92,12 @@ const shoppingOrderSlice = createSlice({
     resetOrderDetails: (state) => {
       state.orderDetails = null;
     },
+    resetOrders: (state) => {
+      state.approvalURL = null;
+      state.orderId = null;
+      state.orderList = [];
+      state.orderDetails = null;
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -132,10 +139,17 @@ const shoppingOrderSlice = createSlice({
       .addCase(getOrderDetails.rejected, (state) => {
         state.isLoading = false;
         state.orderDetails = null;
+      })
+      .addCase(logoutUser.fulfilled, (state) => {
+        state.approvalURL = null;
+        state.isLoading = false;
+        state.orderId = null;
+        state.orderList = [];
+        state.orderDetails = null;
       });
   },
 });
 
-export const { resetOrderDetails } = shoppingOrderSlice.actions;
+export const { resetOrderDetails, resetOrders } = shoppingOrderSlice.actions;
 
 export default shoppingOrderSlice.reducer;

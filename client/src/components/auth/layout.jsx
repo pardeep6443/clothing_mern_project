@@ -2,9 +2,9 @@ import { Outlet, Link } from "react-router-dom";
 
 function AuthLayout() {
   return (
-    <div className="flex min-h-screen w-full bg-white">
+    <div className="flex min-h-screen w-full bg-white dark:bg-[#0B0B0B] text-[#111111] dark:text-[#EDEDED] transition-colors">
       {/* Left luxury brand showcase banner */}
-      <div className="hidden lg:flex flex-col justify-between bg-[#111111] text-white w-1/2 p-16 relative overflow-hidden">
+      <div className="hidden lg:flex flex-col justify-between bg-[#111111] dark:bg-[#121214] text-white w-1/2 p-16 relative overflow-hidden border-r border-transparent dark:border-[#27272A]">
         {/* Subtle ambient luxury grid */}
         <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:24px_24px] pointer-events-none" />
 
@@ -40,16 +40,16 @@ function AuthLayout() {
       </div>
 
       {/* Right authentication form container */}
-      <div className="flex flex-1 flex-col justify-center items-center bg-white px-6 py-12 sm:px-12 lg:px-16">
+      <div className="flex flex-1 flex-col justify-center items-center bg-white dark:bg-[#0B0B0B] px-6 py-12 sm:px-12 lg:px-16 transition-colors">
         <div className="w-full max-w-md">
           {/* Mobile brand header */}
           <div className="lg:hidden text-center mb-8">
             <Link to="/shop/home" className="inline-block" aria-label="Daylight Home">
-              <span className="font-literature text-2xl font-normal tracking-[0.22em] text-[#111111]">
+              <span className="font-literature text-2xl font-normal tracking-[0.22em] text-[#111111] dark:text-[#EDEDED]">
                 DAYLIGHT
               </span>
             </Link>
-            <p className="font-sans text-[10px] tracking-[0.25em] text-[#767676] uppercase mt-1">
+            <p className="font-sans text-[10px] tracking-[0.25em] text-[#666666] dark:text-[#A1A1AA] uppercase mt-1">
               Haute Couture
             </p>
           </div>

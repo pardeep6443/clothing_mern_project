@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useSelector, useDispatch } from "react-redux";
-import { Search, ShoppingBag, Heart, User, LogOut, UserCog, Menu, X, ChevronRight, ArrowRight, Sparkles, Sun, Moon } from "lucide-react";
+import { Search, ShoppingBag, Heart, Bookmark, User, LogOut, UserCog, Menu, X, ChevronRight, ArrowRight, Sparkles, Sun, Moon, MailCheck, Package, QrCode } from "lucide-react";
+import EmailReceiptModal from "./email-receipt-modal";
 import { Sheet } from "../ui/sheet";
 import {
   DropdownMenu,
@@ -15,6 +16,7 @@ import {
 import { Avatar, AvatarFallback } from "../ui/avatar";
 import { logoutUser } from "@/store/auth-slice";
 import { fetchCartItems, resetCart } from "@/store/shop/cart-slice";
+import { resetOrders } from "@/store/shop/order-slice";
 import UserCartWrapper from "./cart-wrapper";
 import { useWishlist } from "@/contexts/wishlist-context";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -23,6 +25,7 @@ export default function ShoppingHeader() {
   const [isOpen, setIsOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const [openCartSheet, setOpenCartSheet] = useState(false);
+  const [openEmailModal, setOpenEmailModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showQuickSearch, setShowQuickSearch] = useState(false);
   const searchInputRef = useRef(null);
@@ -39,7 +42,14 @@ export default function ShoppingHeader() {
   function handleLogout() {
     dispatch(logoutUser());
     dispatch(resetCart());
+    dispatch(resetOrders());
+    setOpenEmailModal(false);
     setIsOpen(false);
+    try {
+      sessionStorage.removeItem("currentOrderId");
+      sessionStorage.removeItem("currentOrderEmail");
+      localStorage.removeItem("checkout_customer_email");
+    } catch (_) {}
   }
 
   useEffect(() => {
@@ -52,10 +62,12 @@ export default function ShoppingHeader() {
 
   useEffect(() => {
     const handleScroll = () => {
-      setIsScrolled(window.scrollY > 20);
+      // Threshold calibrated so banner wordmark smoothly travels up and dissolves exactly as header wordmark emerges
+      setIsScrolled(window.scrollY > 120);
     };
 
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
@@ -161,61 +173,100 @@ export default function ShoppingHeader() {
   const totalCartCount =
     cartItems?.items?.reduce((sum, item) => sum + (item?.quantity || 1), 0) || 0;
 
+  const isHomePage = location.pathname === "/shop/home" || location.pathname === "/";
+  const isTransparentMode = isHomePage && !isScrolled;
+  const isExperienceRoute =
+    location.pathname.startsWith("/experience") ||
+    location.pathname.startsWith("/runway") ||
+    location.pathname.startsWith("/shop/experience");
+
   return (
     <>
-      <header className="fixed top-0 left-0 right-0 z-50 transition-all duration-300">
-        {/* Dior Top Announcement Bar */}
-        <div className="w-full bg-[#111111] text-[#FFFFFF] py-1 sm:py-1.5 px-3 text-center text-[9px] sm:text-[10px] font-sans tracking-[0.14em] sm:tracking-[0.18em] transition-all duration-300">
+      <header className="fixed top-0 left-0 right-0 z-50 transition-all duration-500">
+        {/* Top Announcement Bar */}
+        <div
+          className={`w-full py-1 sm:py-1.5 px-3 text-center text-[9px] sm:text-[10px] font-sans tracking-[0.14em] sm:tracking-[0.18em] transition-all duration-500 ${
+            isTransparentMode
+              ? "bg-black/35 backdrop-blur-md text-white/90 border-b border-white/10"
+              : "bg-[#111111] text-[#FFFFFF]"
+          }`}
+        >
           <span>Complimentary Express Shipping & Signature Packaging</span>
         </div>
 
-        {/* Dior Main Header */}
+        {/* Main Header Bar */}
         <div
-          className={`w-full transition-all duration-300 ${
-            isScrolled
-              ? "bg-white/95 dark:bg-[#0B0B0B]/95 backdrop-blur-md border-b border-[#E5E5E5] dark:border-[#27272A] shadow-xs py-1 sm:py-1.5 lg:py-1"
-              : "bg-white dark:bg-[#0B0B0B] border-b border-[#EFEFEF] dark:border-[#27272A] py-1.5 sm:py-2 lg:py-1.5"
+          className={`w-full transition-all duration-500 ${
+            isTransparentMode
+              ? "bg-black/15 backdrop-blur-md border-b border-white/15 text-white py-2 sm:py-2.5 shadow-none"
+              : "bg-white/95 dark:bg-[#0B0B0B]/95 backdrop-blur-md border-b border-[#E5E5E5] dark:border-[#27272A] shadow-xs text-[#111111] dark:text-[#EDEDED] py-1 sm:py-1.5 lg:py-1"
           }`}
         >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between">
-            {/* Left: Dior 2-line Menu & Desktop Search */}
+            {/* Left: 2-line Menu & Desktop Search */}
             <div className="flex items-center gap-2 sm:gap-3.5 lg:gap-4 min-w-0">
               <button
                 onClick={() => setIsOpen(true)}
-                className="flex items-center gap-2 sm:gap-2.5 text-[#111111] dark:text-[#EDEDED] p-1 sm:py-0.5 group focus:outline-none shrink-0 cursor-pointer select-none"
+                className={`flex items-center gap-2 sm:gap-2.5 p-1 sm:py-0.5 group focus:outline-none shrink-0 cursor-pointer select-none transition-colors duration-300 ${
+                  isTransparentMode ? "text-white" : "text-[#111111] dark:text-[#EDEDED]"
+                }`}
                 aria-label="Open navigation menu"
               >
-                {/* Dior signature 2-bar menu icon */}
+                {/* 2-bar menu icon */}
                 <div className="flex flex-col justify-center gap-[5px] w-[18px] py-1">
-                  <span className="w-full h-[1.25px] bg-[#111111] dark:bg-[#EDEDED] transition-all duration-200 group-hover:w-[15px]" />
-                  <span className="w-full h-[1.25px] bg-[#111111] dark:bg-[#EDEDED] transition-all duration-200 group-hover:w-[18px]" />
+                  <span
+                    className={`w-full h-[1.25px] transition-all duration-300 group-hover:w-[15px] ${
+                      isTransparentMode ? "bg-white" : "bg-[#111111] dark:bg-[#EDEDED]"
+                    }`}
+                  />
+                  <span
+                    className={`w-full h-[1.25px] transition-all duration-300 group-hover:w-[18px] ${
+                      isTransparentMode ? "bg-white" : "bg-[#111111] dark:bg-[#EDEDED]"
+                    }`}
+                  />
                 </div>
                 <span className="hidden sm:inline font-sans text-[12px] tracking-[0.06em] font-normal relative">
                   Menu
-                  <span className="absolute left-0 -bottom-0.5 w-0 h-[1px] bg-[#111111] dark:bg-[#EDEDED] transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full" />
+                  <span
+                    className={`absolute left-0 -bottom-0.5 w-0 h-[1px] transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full ${
+                      isTransparentMode ? "bg-white" : "bg-[#111111] dark:bg-[#EDEDED]"
+                    }`}
+                  />
                 </span>
               </button>
 
               <button
                 onClick={() => setShowQuickSearch(!showQuickSearch)}
-                className="hidden md:flex items-center gap-1.5 text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA] transition-colors py-0.5 focus:outline-none cursor-pointer"
+                className={`hidden md:flex items-center gap-1.5 transition-colors py-0.5 focus:outline-none cursor-pointer ${
+                  isTransparentMode
+                    ? "text-white/90 hover:text-white"
+                    : "text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA]"
+                }`}
                 aria-label="Search"
               >
                 <Search className="w-3.5 h-3.5" />
-                <span className="font-sans text-[11px] tracking-[0.12em] font-normal text-[#555555] dark:text-[#A1A1AA]">
+                <span
+                  className={`font-sans text-[11px] tracking-[0.12em] font-normal ${
+                    isTransparentMode ? "text-white/80" : "text-[#555555] dark:text-[#A1A1AA]"
+                  }`}
+                >
                   Search
                 </span>
               </button>
             </div>
 
-            {/* Center: Brand Wordmark (Literature font) */}
+            {/* Center: Brand Wordmark (DAYLIGHT - invisible in banner initial state, emerges seamlessly as scrolled) */}
             <div className="text-center px-1">
               <Link
                 to="/shop/home"
-                aria-label="Daylight Home"
-                className="inline-block font-literature text-lg sm:text-xl md:text-[24px] lg:text-[26px] tracking-[0.18em] sm:tracking-[0.22em] font-normal text-[#111111] dark:text-[#EDEDED] hover:opacity-85 transition-opacity leading-none select-none"
+                aria-label="DAYLIGHT Home"
+                className={`inline-flex items-center justify-center font-literature text-xl sm:text-2xl md:text-[25px] tracking-[0.25em] font-medium transition-all duration-700 ease-out select-none ${
+                  isTransparentMode
+                    ? "opacity-0 translate-y-3 scale-95 pointer-events-none text-white"
+                    : "opacity-100 translate-y-0 scale-100 text-[#111111] dark:text-[#EDEDED] hover:opacity-85"
+                }`}
               >
-                DAYLIGHT
+                <span>DAYLIGHT</span>
               </Link>
             </div>
 
@@ -226,50 +277,78 @@ export default function ShoppingHeader() {
                 onClick={() => {
                   navigate("/shop/search");
                 }}
-                className="p-1 sm:p-1.5 text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA] transition-colors focus:outline-none cursor-pointer"
+                className={`p-1 sm:p-1.5 transition-colors focus:outline-none cursor-pointer ${
+                  isTransparentMode
+                    ? "text-white hover:text-white/80"
+                    : "text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA]"
+                }`}
                 title="Search Products"
                 aria-label="Search Creations"
               >
                 <Search className="w-4 h-4 sm:w-[17px] sm:h-[17px] stroke-[1.5]" />
               </button>
 
-              {/* Dedicated Wishlist Icon */}
+              {/* Dedicated Saved Items Icon */}
               <button
                 onClick={() => {
                   navigate("/shop/wishlist");
                 }}
-                className="relative p-1 sm:p-1.5 text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA] transition-colors focus:outline-none cursor-pointer"
-                title={`Saved Wishlist (${wishlistItems?.length || 0})`}
-                aria-label="Wishlist"
+                className={`relative p-1 sm:p-1.5 transition-colors focus:outline-none cursor-pointer ${
+                  isTransparentMode
+                    ? "text-white hover:text-white/80"
+                    : "text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA]"
+                }`}
+                title={`Saved Items (${wishlistItems?.length || 0})`}
+                aria-label="Saved"
               >
-                <Heart
+                <Bookmark
                   className={`w-4 h-4 sm:w-[17px] sm:h-[17px] stroke-[1.5] transition-transform duration-200 active:scale-125 ${
                     wishlistItems && wishlistItems.length > 0
-                      ? "fill-red-500 text-red-500"
+                      ? isTransparentMode
+                        ? "fill-white text-white"
+                        : "fill-[#111111] dark:fill-white text-[#111111] dark:text-white"
+                      : isTransparentMode
+                      ? "text-white"
                       : "text-[#111111] dark:text-[#EDEDED]"
                   }`}
                 />
                 {wishlistItems && wishlistItems.length > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 bg-black dark:bg-white text-white dark:text-black text-[9px] font-sans rounded-full min-w-[14px] h-[14px] px-0.5 flex items-center justify-center font-semibold shadow-xs">
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 text-[9px] font-sans rounded-full min-w-[14px] h-[14px] px-0.5 flex items-center justify-center font-semibold shadow-xs ${
+                      isTransparentMode
+                        ? "bg-white text-black"
+                        : "bg-black dark:bg-white text-white dark:text-black"
+                    }`}
+                  >
                     {wishlistItems.length}
                   </span>
                 )}
               </button>
 
               {/* Theme Toggle (Light / Dark / Auto System) */}
-              <ThemeToggle className="text-[#111111] dark:text-[#EDEDED]" />
+              <ThemeToggle
+                className={
+                  isTransparentMode
+                    ? "text-white hover:text-white/80"
+                    : "text-[#111111] dark:text-[#EDEDED]"
+                }
+              />
 
               {/* Account Dropdown */}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
-                    className="p-1 sm:p-1.5 text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA] transition-colors focus:outline-none flex items-center justify-center cursor-pointer"
+                    className={`p-1 sm:p-1.5 transition-colors focus:outline-none flex items-center justify-center cursor-pointer ${
+                      isTransparentMode
+                        ? "text-white hover:text-white/80"
+                        : "text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA]"
+                    }`}
                     aria-label="User Account"
                     title={user?.userName ? `Account: ${user.userName}` : "Client Account"}
                   >
                     {user?.userName ? (
-                      <Avatar className="h-5 w-5 sm:h-5.5 sm:w-5.5 border border-[#111111]/30 dark:border-white/30">
-                        <AvatarFallback className="bg-[#111111] dark:bg-[#EDEDED] text-white dark:text-[#111111] font-sans text-[9px] sm:text-[10px] font-semibold tracking-wider">
+                      <Avatar className="h-5 w-5 sm:h-5.5 sm:w-5.5 border border-white/50">
+                        <AvatarFallback className="bg-white text-black font-sans text-[9px] sm:text-[10px] font-semibold tracking-wider">
                           {user.userName[0].toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
@@ -295,11 +374,37 @@ export default function ShoppingHeader() {
                     <span>My Account & Orders</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    onClick={() => navigate("/shop/order-tracking")}
+                    className="cursor-pointer hover:bg-[#F5F5F5] dark:hover:bg-[#27272A] py-2.5 font-sans text-xs tracking-[0.05em] flex items-center gap-2.5 rounded-none"
+                  >
+                    <Package className="h-4 w-4 text-[#111111] dark:text-[#EDEDED]" />
+                    <span>Track Order Status</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setOpenEmailModal(true)}
+                    className="cursor-pointer hover:bg-[#F5F5F5] dark:hover:bg-[#27272A] py-2.5 font-sans text-xs tracking-[0.05em] flex items-center gap-2.5 rounded-none"
+                  >
+                    <MailCheck className="h-4 w-4 text-emerald-600" />
+                    <span>Order Receipt Preview</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
                     onClick={() => navigate("/shop/wishlist")}
                     className="cursor-pointer hover:bg-[#F5F5F5] dark:hover:bg-[#27272A] py-2.5 font-sans text-xs tracking-[0.05em] flex items-center gap-2.5 rounded-none"
                   >
-                    <Heart className="h-4 w-4 text-red-500 fill-red-500" />
-                    <span>My Wishlist ({wishlistItems?.length || 0})</span>
+                    <Bookmark className="h-4 w-4 text-[#111111] dark:text-[#EDEDED] fill-[#111111] dark:fill-[#EDEDED]" />
+                    <span>Saved Items ({wishlistItems?.length || 0})</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => navigate("/experience")}
+                    className="cursor-pointer my-1 py-2.5 px-2.5 font-sans text-xs tracking-[0.04em] font-medium flex items-center justify-between gap-2 rounded-none border border-[#8C6D3B]/45 bg-[#FAF3E4] text-[#3D2B10] hover:bg-[#F2E3C4] focus:bg-[#F2E3C4] focus:text-[#231808] dark:border-[#D4AF37]/50 dark:bg-[#221C11] dark:text-[#F6E2B3] dark:hover:bg-[#2F2616] dark:focus:bg-[#2F2616] dark:focus:text-white transition-colors"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <QrCode className="h-4 w-4 shrink-0 text-[#7A5B2B] dark:text-[#E5C272]" />
+                      <span className="truncate">Runway Video &amp; QR</span>
+                    </span>
+                    <span className="text-[9px] font-mono tracking-[0.14em] uppercase px-1.5 py-0.5 shrink-0 bg-[#111111] text-[#F5DFAF] dark:bg-[#E5C272] dark:text-[#111111] font-semibold">
+                      VIP
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => navigate("/shop/listing")}
@@ -333,12 +438,20 @@ export default function ShoppingHeader() {
               <Sheet open={openCartSheet} onOpenChange={() => setOpenCartSheet(false)}>
                 <button
                   onClick={() => setOpenCartSheet(true)}
-                  className="flex items-center gap-1 text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA] transition-colors p-1 sm:p-1.5 focus:outline-none cursor-pointer"
+                  className={`flex items-center gap-1 transition-colors p-1 sm:p-1.5 focus:outline-none cursor-pointer ${
+                    isTransparentMode
+                      ? "text-white hover:text-white/80"
+                      : "text-[#111111] dark:text-[#EDEDED] hover:text-[#767676] dark:hover:text-[#A1A1AA]"
+                  }`}
                   aria-label="Shopping Bag"
                   title="Shopping Bag"
                 >
                   <ShoppingBag className="w-4 h-4 sm:w-[17px] sm:h-[17px] stroke-[1.5]" />
-                  <span className="font-sans text-[10px] sm:text-[11px] tracking-wider font-medium text-[#111111] dark:text-[#EDEDED]">
+                  <span
+                    className={`font-sans text-[10px] sm:text-[11px] tracking-wider font-medium ${
+                      isTransparentMode ? "text-white" : "text-[#111111] dark:text-[#EDEDED]"
+                    }`}
+                  >
                     ({totalCartCount})
                   </span>
                 </button>
@@ -355,18 +468,61 @@ export default function ShoppingHeader() {
             </div>
           </div>
 
-          {/* Dior Sub-Nav Links - refined compact spacing with 1st letter capital */}
-          <div className="hidden lg:flex items-center justify-center gap-5 xl:gap-6 mt-1 pt-1 border-t border-[#F0F0F0] dark:border-[#27272A] transition-colors">
+          {/* Sub-Nav Links */}
+          <div
+            className={`hidden lg:flex items-center justify-center gap-5 xl:gap-6 mt-1 pt-1.5 pb-0.5 border-t transition-colors ${
+              isTransparentMode
+                ? "border-white/10"
+                : "border-[#F0F0F0] dark:border-[#27272A]"
+            }`}
+          >
             {primaryCategories.map((item) => (
               <button
                 key={item.id}
                 onClick={() => handleNavigate(item)}
-                className="font-sans text-[11px] tracking-[0.1em] text-[#444444] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white transition-colors relative py-0.5 group cursor-pointer font-medium"
+                className={`font-sans text-[11px] tracking-[0.1em] transition-colors relative py-0.5 group cursor-pointer font-medium ${
+                  isTransparentMode
+                    ? "text-white/85 hover:text-white"
+                    : "text-[#444444] dark:text-[#A1A1AA] hover:text-[#111111] dark:hover:text-white"
+                }`}
               >
                 {item.label}
-                <span className="absolute bottom-0 left-0 w-0 h-[1px] bg-[#111111] dark:bg-white transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full" />
+                <span
+                  className={`absolute bottom-0 left-0 w-0 h-[1px] transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full ${
+                    isTransparentMode ? "bg-white" : "bg-[#111111] dark:bg-white"
+                  }`}
+                />
               </button>
             ))}
+
+            <span
+              aria-hidden="true"
+              className={`h-3.5 w-[1px] ${
+                isTransparentMode
+                  ? "bg-white/25"
+                  : "bg-[#D6D3CE] dark:bg-[#3F3F46]"
+              }`}
+            />
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsOpen(false);
+                setShowQuickSearch(false);
+                navigate("/experience");
+                window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 border font-sans text-[10.5px] tracking-[0.12em] uppercase font-semibold transition-all duration-300 cursor-pointer shrink-0 ${
+                isTransparentMode
+                  ? "bg-[#E5C272]/20 hover:bg-[#E5C272]/35 border-[#E5C272]/80 text-[#FFF4D6] hover:text-white shadow-[0_0_16px_rgba(229,194,114,0.22)]"
+                  : isExperienceRoute
+                  ? "bg-[#111111] border-[#111111] text-[#F5DFAF] dark:bg-[#E5C272] dark:border-[#E5C272] dark:text-[#111111] shadow-xs"
+                  : "bg-[#F7EEDB] hover:bg-[#111111] border-[#8C6D3B]/65 hover:border-[#111111] text-[#3D2B10] hover:text-[#F5DFAF] dark:bg-[#231D12] dark:hover:bg-[#E5C272] dark:border-[#D4AF37]/70 dark:hover:border-[#E5C272] dark:text-[#F6E2B3] dark:hover:text-[#111111]"
+              }`}
+            >
+              <QrCode className="w-3 h-3 shrink-0" />
+              <span>Runway Video &amp; QR Experience</span>
+            </button>
           </div>
         </div>
 
@@ -486,7 +642,7 @@ export default function ShoppingHeader() {
                     </button>
 
                     <div className="flex items-center gap-2.5">
-                      <span className="font-literature text-lg tracking-[0.2em] font-normal text-[#111111] dark:text-[#EDEDED]">
+                      <span className="font-literature text-xl tracking-[0.2em] font-normal text-[#111111] dark:text-[#EDEDED]">
                         DAYLIGHT
                       </span>
                       <ThemeToggle compact className="border border-[#E5E5E5] dark:border-[#27272A]" />
@@ -581,7 +737,7 @@ export default function ShoppingHeader() {
                       </div>
                     )}
 
-                    {/* Wishlist */}
+                    {/* Saved */}
                     <div
                       onClick={() => {
                         navigate("/shop/wishlist");
@@ -591,11 +747,54 @@ export default function ShoppingHeader() {
                     >
                       <span className="font-sans text-[13px] text-[#111111] dark:text-[#EDEDED] relative">
                         <span className="inline-block relative">
-                          Wishlist {wishlistItems?.length ? `(${wishlistItems.length})` : ""}
+                          Saved {wishlistItems?.length ? `(${wishlistItems.length})` : ""}
                           <span className="absolute left-0 -bottom-0.5 w-0 h-[1px] bg-[#111111] dark:bg-[#EDEDED] transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full" />
                         </span>
                       </span>
                     </div>
+
+                    {/* Runway Video & QR Experience — High-Contrast Highlight in Light & Dark Mode */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigate("/experience");
+                        setIsOpen(false);
+                      }}
+                      className={`group w-full flex items-center justify-between gap-2.5 py-2.5 px-3 my-1.5 border transition-all duration-300 cursor-pointer text-left ${
+                        isExperienceRoute
+                          ? "bg-[#111111] border-[#111111] text-[#F5DFAF] dark:bg-[#E5C272] dark:border-[#E5C272] dark:text-[#111111]"
+                          : "bg-gradient-to-r from-[#FAF3E4] via-[#F4E6C8] to-[#FAF3E4] hover:from-[#F2E0BC] hover:to-[#EFE0C2] border-[#8C6D3B]/60 hover:border-[#6F5223] text-[#2A1D0B] dark:from-[#241E12] dark:via-[#2E2514] dark:to-[#1F1A10] dark:hover:from-[#342916] dark:hover:to-[#292011] dark:border-[#D4AF37]/65 dark:hover:border-[#F0D388] dark:text-[#F8E7BE] shadow-[0_2px_12px_rgba(140,109,59,0.12)] dark:shadow-[0_2px_14px_rgba(212,175,55,0.14)]"
+                      }`}
+                    >
+                      <span className="font-sans text-[13px] font-semibold tracking-[0.02em] relative flex items-center gap-2.5 min-w-0">
+                        <QrCode
+                          className={`w-4 h-4 shrink-0 ${
+                            isExperienceRoute
+                              ? "text-[#F5DFAF] dark:text-[#111111]"
+                              : "text-[#7A5B2B] dark:text-[#E5C272]"
+                          }`}
+                        />
+                        <span className="inline-block relative truncate">
+                          Runway Video &amp; QR Experience
+                          <span
+                            className={`absolute left-0 -bottom-0.5 w-0 h-[1px] transition-all duration-500 ease-[0.25,0.1,0.25,1] group-hover:w-full ${
+                              isExperienceRoute
+                                ? "bg-[#F5DFAF] dark:bg-[#111111]"
+                                : "bg-[#6F5223] dark:bg-[#F0D388]"
+                            }`}
+                          />
+                        </span>
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono font-semibold tracking-[0.14em] px-1.5 py-0.5 shrink-0 ${
+                          isExperienceRoute
+                            ? "bg-[#F5DFAF] text-[#111111] dark:bg-[#111111] dark:text-[#F5DFAF]"
+                            : "bg-[#111111] text-[#F5DFAF] dark:bg-[#E5C272] dark:text-[#111111]"
+                        }`}
+                      >
+                        VIP
+                      </span>
+                    </button>
 
                     {/* Contact */}
                     <div
@@ -626,6 +825,14 @@ export default function ShoppingHeader() {
           </>
         )}
       </AnimatePresence>
+
+      {/* Client Email Receipts & Mailbox Modal */}
+      <EmailReceiptModal
+        orderId="latest"
+        recipientEmail={user?.email || ""}
+        open={openEmailModal}
+        onOpenChange={setOpenEmailModal}
+      />
     </>
   );
 }

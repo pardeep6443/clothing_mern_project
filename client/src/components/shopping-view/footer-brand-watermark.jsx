@@ -40,7 +40,7 @@ export default function FooterBrandWatermark() {
     const deltaTime = Date.now() - touchStartTime.current;
     setDragOffset(0);
 
-    // Swipe UP (negative delta) -> Nightfall
+    // Swipe UP (negative delta) -> Midnight
     if (deltaY < -20 || (deltaY < -10 && deltaTime < 250)) {
       setMode("night");
     }
@@ -88,9 +88,9 @@ export default function FooterBrandWatermark() {
 
   const isNight = mode === "night";
 
-  // Letter sets: DAYLIGHT (8 letters) <-> NIGHTFALL (9 letters)
+  // Letter sets: DAYLIGHT (8 letters) <-> MIDNIGHT (8 letters)
   const dayLetters = ["D", "A", "Y", "L", "I", "G", "H", "T"];
-  const nightLetters = ["N", "I", "G", "H", "T", "F", "A", "L", "L"];
+  const nightLetters = ["M", "I", "D", "N", "I", "G", "H", "T"];
 
   return (
     <div
@@ -183,7 +183,7 @@ export default function FooterBrandWatermark() {
               ? "bg-[#0E0E14]/80 border-indigo-400/30 text-indigo-200/90 hover:border-indigo-300 hover:text-white shadow-[0_4px_20px_rgba(0,0,0,0.5)]"
               : "bg-white/80 border-[#C5A880]/30 text-[#8C6D3B] hover:border-[#C5A880] hover:text-[#5C4520] shadow-[0_4px_20px_rgba(212,175,55,0.08)]"
           } backdrop-blur-md`}
-          title={isNight ? "Swipe down or click for Daylight" : "Swipe up or click for Nightfall"}
+          title={isNight ? "Swipe down or click for Daylight" : "Swipe up or click for Midnight"}
         >
           {/* Celestial Symbol */}
           <span className="text-xs transition-transform duration-500 group-hover:rotate-45">
@@ -191,7 +191,7 @@ export default function FooterBrandWatermark() {
           </span>
 
           <span className="font-semibold whitespace-nowrap">
-            {isNight ? "SWIPE ↓ DAYLIGHT" : "SWIPE ↑ NIGHTFALL"}
+            {isNight ? "SWIPE ↓ DAYLIGHT" : "SWIPE ↑ MIDNIGHT"}
           </span>
 
           <span className="w-1 h-1 rounded-full bg-current opacity-60 group-hover:scale-150 transition-transform" />
@@ -211,7 +211,7 @@ export default function FooterBrandWatermark() {
           className="relative inline-flex items-center justify-center font-literature font-normal leading-none cursor-pointer tracking-[0.05em] xs:tracking-[0.1em] sm:tracking-[0.18em] md:tracking-[0.24em] max-w-full overflow-hidden"
           style={{
             perspective: "1000px",
-            // Responsive clamp: guarantees 9 letters never exceed viewport width on 320px-400px mobile phones
+            // Responsive clamp: guarantees 8 letters never exceed viewport width on 320px-400px mobile phones
             fontSize: "clamp(1.75rem, 7.2vw, 7.8rem)",
           }}
         >
@@ -268,9 +268,9 @@ export default function FooterBrandWatermark() {
                 ))}
               </motion.div>
             ) : (
-              /* NIGHTFALL LETTERS */
+              /* MIDNIGHT LETTERS */
               <motion.div
-                key="word-nightfall"
+                key="word-midnight"
                 className="inline-flex items-center justify-center whitespace-nowrap"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}

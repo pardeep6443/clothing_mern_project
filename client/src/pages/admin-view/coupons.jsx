@@ -10,7 +10,7 @@ import {
   XCircle,
   Tag,
   Percent,
-  DollarSign,
+  IndianRupee,
   TrendingUp,
   Clock,
   Sparkles,
@@ -224,19 +224,19 @@ export default function AdminCoupons() {
   const totalTimesUsed = coupons.reduce((sum, c) => sum + (c.usedCount || 0), 0);
 
   return (
-    <div className="flex flex-col gap-8 p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+    <div className="flex flex-col gap-8 p-2 md:p-4 lg:p-6 max-w-7xl mx-auto w-full text-neutral-950 dark:text-neutral-100">
       {/* Header Section */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/40 pb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-neutral-200 dark:border-[#27272A] pb-6">
         <div>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20">
+            <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25">
               <TicketPercent className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-                Coupons & Discounts
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                Coupons &amp; Discounts
               </h1>
-              <p className="text-sm text-muted-foreground mt-0.5">
+              <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-0.5">
                 Manage promotional discount codes stored in MongoDB and available at checkout.
               </p>
             </div>
@@ -249,14 +249,14 @@ export default function AdminCoupons() {
             size="sm"
             onClick={fetchCoupons}
             disabled={loading}
-            className="gap-2 border-border/60 hover:bg-muted"
+            className="gap-2 bg-white dark:bg-[#121214] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#3F3F46] hover:bg-neutral-100 dark:hover:bg-[#27272A] cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </Button>
           <Button
             onClick={handleOpenCreate}
-            className="gap-2 bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
+            className="gap-2 bg-amber-600 hover:bg-amber-700 text-white shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Create Coupon
@@ -266,42 +266,62 @@ export default function AdminCoupons() {
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-card/70 border border-border/50 rounded-xl p-5 backdrop-blur-sm">
+        <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-[#27272A] rounded-xl p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">Total Coupons</span>
+            <span className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              Total Coupons
+            </span>
             <Tag className="w-4 h-4 text-amber-500" />
           </div>
-          <p className="text-3xl font-extrabold text-foreground mt-2">{totalCoupons}</p>
-          <span className="text-xs text-muted-foreground mt-1 inline-block">Registered in database</span>
+          <p className="text-3xl font-extrabold text-neutral-950 dark:text-neutral-50 mt-2">
+            {totalCoupons}
+          </p>
+          <span className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 inline-block">
+            Registered in database
+          </span>
         </div>
 
-        <div className="bg-card/70 border border-border/50 rounded-xl p-5 backdrop-blur-sm">
+        <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-[#27272A] rounded-xl p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">Active for Customers</span>
+            <span className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              Active for Customers
+            </span>
             <CheckCircle className="w-4 h-4 text-emerald-500" />
           </div>
-          <p className="text-3xl font-extrabold text-emerald-500 mt-2">{activeCouponsCount}</p>
-          <span className="text-xs text-muted-foreground mt-1 inline-block">Applicable right now</span>
+          <p className="text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-2">
+            {activeCouponsCount}
+          </p>
+          <span className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 inline-block">
+            Applicable right now
+          </span>
         </div>
 
-        <div className="bg-card/70 border border-border/50 rounded-xl p-5 backdrop-blur-sm">
+        <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-[#27272A] rounded-xl p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-muted-foreground">Total Redemptions</span>
+            <span className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              Total Redemptions
+            </span>
             <TrendingUp className="w-4 h-4 text-blue-500" />
           </div>
-          <p className="text-3xl font-extrabold text-foreground mt-2">{totalTimesUsed}</p>
-          <span className="text-xs text-muted-foreground mt-1 inline-block">Orders redeemed with discount</span>
+          <p className="text-3xl font-extrabold text-neutral-950 dark:text-neutral-50 mt-2">
+            {totalTimesUsed}
+          </p>
+          <span className="text-xs text-neutral-600 dark:text-neutral-400 mt-1 inline-block">
+            Orders redeemed with discount
+          </span>
         </div>
       </div>
 
       {/* Coupons Table / Grid */}
-      <div className="bg-card border border-border/60 rounded-xl overflow-hidden shadow-sm">
-        <div className="px-6 py-4 border-b border-border/40 flex items-center justify-between bg-muted/20">
+      <div className="bg-white dark:bg-[#121214] border border-neutral-200 dark:border-[#27272A] rounded-xl overflow-hidden shadow-sm">
+        <div className="px-6 py-4 border-b border-neutral-200 dark:border-[#27272A] flex items-center justify-between bg-neutral-50 dark:bg-[#18181B]">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-500" />
-            <h2 className="font-semibold text-foreground">Available Coupons</h2>
+            <h2 className="font-semibold text-neutral-950 dark:text-neutral-50">
+              Available Coupons
+            </h2>
           </div>
-          <span className="text-xs text-muted-foreground">
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
             {coupons.length} {coupons.length === 1 ? "coupon" : "coupons"} configured
           </span>
         </div>
@@ -373,21 +393,21 @@ export default function AdminCoupons() {
                             {coupon.discountValue}% OFF
                             {coupon.maxDiscountAmount > 0 && (
                               <span className="text-xs text-muted-foreground font-normal ml-1">
-                                (Up to ${coupon.maxDiscountAmount})
+                                (Up to ₹{coupon.maxDiscountAmount})
                               </span>
                             )}
                           </span>
                         ) : (
                           <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                            <DollarSign className="w-3.5 h-3.5" />
-                            ${coupon.discountValue} FLAT OFF
+                            <IndianRupee className="w-3.5 h-3.5" />
+                            ₹{coupon.discountValue} FLAT OFF
                           </span>
                         )}
                       </td>
 
                       <td className="px-6 py-4 text-muted-foreground">
                         {coupon.minOrderAmount > 0 ? (
-                          <span>${coupon.minOrderAmount}</span>
+                          <span>₹{coupon.minOrderAmount}</span>
                         ) : (
                           <span className="text-xs italic text-muted-foreground/70">No minimum</span>
                         )}
@@ -479,13 +499,13 @@ export default function AdminCoupons() {
 
       {/* Create / Edit Dialog */}
       <Dialog open={openModal} onOpenChange={setOpenModal}>
-        <DialogContent className="sm:max-w-[540px] bg-card text-card-foreground border-border">
+        <DialogContent className="sm:max-w-[540px] bg-white dark:bg-[#121214] text-neutral-950 dark:text-neutral-100 border border-neutral-200 dark:border-[#27272A]">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-xl font-bold">
+            <DialogTitle className="flex items-center gap-2 text-xl font-bold text-neutral-950 dark:text-neutral-50">
               <TicketPercent className="w-5 h-5 text-amber-500" />
               {editingId ? "Edit Coupon" : "Create New Coupon"}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-neutral-600 dark:text-neutral-400">
               Coupons are stored in MongoDB and directly validated for customers during checkout.
             </DialogDescription>
           </DialogHeader>
@@ -537,7 +557,7 @@ export default function AdminCoupons() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="percentage">Percentage (%) Off</SelectItem>
-                    <SelectItem value="fixed">Fixed Amount ($) Off</SelectItem>
+                    <SelectItem value="fixed">Fixed Amount (₹) Off</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -546,7 +566,7 @@ export default function AdminCoupons() {
                 <Label htmlFor="discountValue" className="text-xs font-semibold uppercase tracking-wider">
                   {formData.discountType === "percentage"
                     ? "Percentage Value (%) *"
-                    : "Discount Amount ($) *"}
+                    : "Discount Amount (₹) *"}
                 </Label>
                 <Input
                   id="discountValue"
@@ -566,7 +586,7 @@ export default function AdminCoupons() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="minOrderAmount" className="text-xs font-semibold uppercase tracking-wider">
-                  Min Cart Total ($)
+                  Min Cart Total (₹)
                 </Label>
                 <Input
                   id="minOrderAmount"
@@ -584,7 +604,7 @@ export default function AdminCoupons() {
               {formData.discountType === "percentage" && (
                 <div className="space-y-1.5">
                   <Label htmlFor="maxDiscountAmount" className="text-xs font-semibold uppercase tracking-wider">
-                    Max Discount Cap ($)
+                    Max Discount Cap (₹)
                   </Label>
                   <Input
                     id="maxDiscountAmount"
@@ -668,19 +688,20 @@ export default function AdminCoupons() {
               </Label>
             </div>
 
-            <DialogFooter className="pt-4 border-t border-border/40">
+            <DialogFooter className="pt-4 border-t border-neutral-200 dark:border-[#27272A]">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setOpenModal(false)}
                 disabled={submitting}
+                className="bg-white dark:bg-[#18181B] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#3F3F46] hover:bg-neutral-100 dark:hover:bg-[#27272A] cursor-pointer"
               >
                 Cancel
               </Button>
               <Button
                 type="submit"
                 disabled={submitting}
-                className="bg-amber-600 hover:bg-amber-700 text-white gap-2"
+                className="bg-amber-600 hover:bg-amber-700 text-white gap-2 cursor-pointer"
               >
                 {submitting && <RefreshCw className="w-4 h-4 animate-spin" />}
                 {editingId ? "Save Changes" : "Create Coupon"}
@@ -692,13 +713,13 @@ export default function AdminCoupons() {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!deleteConfirmId} onOpenChange={() => setDeleteConfirmId(null)}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="sm:max-w-[425px] bg-white dark:bg-[#121214] text-neutral-950 dark:text-neutral-100 border border-neutral-200 dark:border-[#27272A]">
           <DialogHeader>
-            <DialogTitle className="text-red-500 flex items-center gap-2">
+            <DialogTitle className="text-red-600 dark:text-red-400 flex items-center gap-2">
               <Trash2 className="w-5 h-5" />
               Delete Coupon
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-neutral-600 dark:text-neutral-400">
               Are you sure you want to permanently delete this coupon? Customers will no longer be able to use it.
             </DialogDescription>
           </DialogHeader>
@@ -706,12 +727,14 @@ export default function AdminCoupons() {
             <Button
               variant="outline"
               onClick={() => setDeleteConfirmId(null)}
+              className="bg-white dark:bg-[#18181B] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#3F3F46] hover:bg-neutral-100 dark:hover:bg-[#27272A] cursor-pointer"
             >
               Cancel
             </Button>
             <Button
               variant="destructive"
               onClick={() => handleDelete(deleteConfirmId)}
+              className="bg-red-600 hover:bg-red-700 text-white cursor-pointer"
             >
               Confirm Delete
             </Button>

@@ -8,6 +8,7 @@ import ProductDetailsDialog from "@/components/shopping-view/product-details";
 import { useToast } from "@/components/ui/use-toast";
 import {
   Heart,
+  Bookmark,
   ShoppingBag,
   Trash2,
   ArrowRight,
@@ -145,7 +146,7 @@ export default function ShoppingWishlist() {
               <span className="text-[#111111] dark:text-white font-semibold">Client Wardrobe Curation</span>
             </div>
             <h1 className="font-serif text-3xl sm:text-4xl md:text-5xl font-light tracking-tight text-[#111111] dark:text-[#EDEDED]">
-              Saved Pieces & Wishlist
+              Saved Items
             </h1>
             <p className="font-sans text-xs text-[#666666] dark:text-[#A1A1AA] max-w-xl leading-relaxed tracking-wide">
               Your personalized atelier selections, runway desires, and bespoke pieces reserved for your wardrobe consultation.
@@ -159,7 +160,7 @@ export default function ShoppingWishlist() {
                 onClick={clearWishlist}
                 className="px-4 py-2.5 border border-[#D4D4D4] dark:border-[#3F3F46] text-[#111111] dark:text-[#EDEDED] hover:border-black dark:hover:border-white font-sans text-xs uppercase tracking-[0.15em] transition-colors cursor-pointer"
               >
-                Clear Wishlist
+                Clear Saved
               </button>
               <button
                 type="button"
@@ -190,10 +191,10 @@ export default function ShoppingWishlist() {
             ))}
           </div>
         ) : itemCount === 0 ? (
-          /* Empty Wishlist State */
+          /* Empty Saved State */
           <div className="py-20 text-center max-w-lg mx-auto space-y-6">
             <div className="w-20 h-20 mx-auto rounded-full bg-[#FAFAFA] dark:bg-[#18181B] border border-[#EBEBEB] dark:border-[#27272A] flex items-center justify-center">
-              <Heart className="w-8 h-8 text-[#999999] dark:text-[#71717A] stroke-[1.2]" />
+              <Bookmark className="w-8 h-8 text-[#999999] dark:text-[#71717A] stroke-[1.2]" />
             </div>
 
             <div className="space-y-2">
@@ -201,7 +202,7 @@ export default function ShoppingWishlist() {
                 Empty Collection
               </span>
               <h2 className="font-serif text-2xl sm:text-3xl text-[#111111] dark:text-[#EDEDED] font-light">
-                Your Wishlist is Currently Empty
+                Your Saved List is Currently Empty
               </h2>
               <p className="text-xs font-sans text-[#666666] dark:text-[#A1A1AA] leading-relaxed">
                 You haven't saved any creations yet. Discover our latest ready-to-wear silhouettes, bespoke tailoring, and accessories to start curating your look.
@@ -276,20 +277,26 @@ export default function ShoppingWishlist() {
                   >
                     {/* Image Container */}
                     <div className="relative aspect-[3/4] bg-[#F7F7F7] dark:bg-[#1C1C1F] overflow-hidden">
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-                        loading="lazy"
-                      />
+                      {String(item?.image || "").trim() ? (
+                        <img
+                          src={String(item.image).trim()}
+                          alt={item.name || "Saved item"}
+                          className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center font-literature text-lg tracking-[0.2em] uppercase text-neutral-500">
+                          DAYLIGHT
+                        </div>
+                      )}
 
-                      {/* Remove from Wishlist Button */}
+                      {/* Remove from Saved Button */}
                       <button
                         type="button"
                         onClick={() => removeItem(item.id, item.name)}
                         className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-white/90 dark:bg-black/90 hover:bg-white dark:hover:bg-black text-rose-600 border border-gray-200 dark:border-neutral-700 flex items-center justify-center shadow-xs transition-colors cursor-pointer"
-                        title="Remove from Wishlist"
-                        aria-label={`Remove ${item.name} from wishlist`}
+                        title="Remove from Saved"
+                        aria-label={`Remove ${item.name} from saved`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -336,15 +343,15 @@ export default function ShoppingWishlist() {
                           {item.salePrice && item.salePrice < item.price ? (
                             <>
                               <span className="font-semibold text-[#111111] dark:text-white">
-                                ${item.salePrice}
+                                ₹{item.salePrice}
                               </span>
                               <span className="line-through text-[#999999] dark:text-[#71717A]">
-                                ${item.price}
+                                ₹{item.price}
                               </span>
                             </>
                           ) : (
                             <span className="font-semibold text-[#111111] dark:text-white">
-                              ${item.price}
+                              ₹{item.price}
                             </span>
                           )}
                         </div>

@@ -92,9 +92,9 @@ function CommonForm({
           : [];
 
         return (
-          <div className="space-y-3 p-3.5 bg-[#FAF9F6] border border-[#E5E5E5] rounded">
+          <div className="space-y-3 p-3.5 bg-[#FAF9F6] dark:bg-[#18181B] border border-[#E5E5E5] dark:border-[#27272A] rounded">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-sans font-semibold text-[#111111] uppercase tracking-wider">
+              <span className="text-xs font-sans font-semibold text-[#111111] dark:text-[#EDEDED] uppercase tracking-wider">
                 Available Sizes ({selectedSizes.length} active)
               </span>
               <div className="flex items-center gap-1.5">
@@ -103,14 +103,14 @@ function CommonForm({
                   onClick={() =>
                     handleSetPresetBatch(getControlItem.name, ["XS", "S", "M", "L", "XL"])
                   }
-                  className="text-[10px] font-sans uppercase tracking-wider px-2 py-0.5 bg-white border border-gray-200 hover:border-black text-gray-700 rounded transition-colors"
+                  className="text-[10px] font-sans uppercase tracking-wider px-2 py-0.5 bg-white dark:bg-[#121214] border border-gray-200 dark:border-[#3F3F46] hover:border-black dark:hover:border-white text-gray-700 dark:text-neutral-200 rounded transition-colors"
                 >
                   Standard (XS-XL)
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSetPresetBatch(getControlItem.name, [])}
-                  className="text-[10px] font-sans uppercase tracking-wider px-2 py-0.5 bg-white border border-gray-200 hover:border-red-500 hover:text-red-600 text-gray-500 rounded transition-colors"
+                  className="text-[10px] font-sans uppercase tracking-wider px-2 py-0.5 bg-white dark:bg-[#121214] border border-gray-200 dark:border-[#3F3F46] hover:border-red-500 hover:text-red-600 dark:hover:text-red-400 text-gray-500 dark:text-neutral-400 rounded transition-colors"
                 >
                   Clear All
                 </button>
@@ -119,7 +119,7 @@ function CommonForm({
 
             {/* Standard Apparel Section */}
             <div className="space-y-1">
-              <span className="text-[10px] font-mono text-gray-500 uppercase tracking-wider block">
+              <span className="text-[10px] font-mono text-gray-500 dark:text-neutral-400 uppercase tracking-wider block">
                 Apparel Sizes:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -132,11 +132,11 @@ function CommonForm({
                       onClick={() => handleToggleSize(getControlItem.name, preset)}
                       className={`px-2.5 py-1 text-xs font-mono font-bold rounded transition-all flex items-center gap-1 ${
                         isSelected
-                          ? "bg-[#111111] text-white shadow-xs"
-                          : "bg-white text-[#444444] border border-[#D5D5D5] hover:border-[#111111] hover:text-[#111111]"
+                          ? "bg-[#111111] dark:bg-white text-white dark:text-black shadow-xs"
+                          : "bg-white dark:bg-[#121214] text-[#444444] dark:text-neutral-300 border border-[#D5D5D5] dark:border-[#3F3F46] hover:border-[#111111] dark:hover:border-white hover:text-[#111111] dark:hover:text-white"
                       }`}
                     >
-                      {isSelected && <Check className="w-3 h-3 text-white" />}
+                      {isSelected && <Check className="w-3 h-3" />}
                       {preset}
                     </button>
                   );
@@ -145,8 +145,8 @@ function CommonForm({
             </div>
 
             {/* Footwear & Numeric Section */}
-            <div className="space-y-1 pt-1 border-t border-gray-200">
-              <span className="text-[10px] font-mono text-gray-500 uppercase tracking-wider block">
+            <div className="space-y-1 pt-1 border-t border-gray-200 dark:border-[#27272A]">
+              <span className="text-[10px] font-mono text-gray-500 dark:text-neutral-400 uppercase tracking-wider block">
                 Footwear & One-Size:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -159,11 +159,11 @@ function CommonForm({
                       onClick={() => handleToggleSize(getControlItem.name, preset)}
                       className={`px-2 py-0.5 text-xs font-mono font-medium rounded transition-all flex items-center gap-1 ${
                         isSelected
-                          ? "bg-[#111111] text-white shadow-xs"
-                          : "bg-white text-[#555555] border border-[#D5D5D5] hover:border-[#111111] hover:text-[#111111]"
+                          ? "bg-[#111111] dark:bg-white text-white dark:text-black shadow-xs"
+                          : "bg-white dark:bg-[#121214] text-[#555555] dark:text-neutral-300 border border-[#D5D5D5] dark:border-[#3F3F46] hover:border-[#111111] dark:hover:border-white hover:text-[#111111] dark:hover:text-white"
                       }`}
                     >
-                      {isSelected && <Check className="w-3 h-3 text-white" />}
+                      {isSelected && <Check className="w-3 h-3" />}
                       {preset}
                     </button>
                   );
@@ -172,7 +172,7 @@ function CommonForm({
             </div>
 
             {/* Custom Size Addition */}
-            <div className="flex items-center gap-2 pt-1 border-t border-[#E5E5E5]">
+            <div className="flex items-center gap-2 pt-1 border-t border-[#E5E5E5] dark:border-[#27272A]">
               <Input
                 type="text"
                 placeholder="Add custom size (e.g., 34R, 42/32, 2X, Petite)"
@@ -184,14 +184,14 @@ function CommonForm({
                     handleAddCustomSize(getControlItem.name);
                   }
                 }}
-                className="h-8 text-xs bg-white border-gray-300"
+                className="h-8 text-xs bg-white dark:bg-[#121214] border-gray-300 dark:border-[#3F3F46]"
               />
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => handleAddCustomSize(getControlItem.name)}
-                className="h-8 px-3 text-xs bg-white hover:bg-[#111111] hover:text-white border-gray-300 shrink-0"
+                className="h-8 px-3 text-xs bg-white dark:bg-[#121214] text-[#111111] dark:text-[#EDEDED] hover:bg-[#111111] hover:text-white dark:hover:bg-white dark:hover:text-black border-gray-300 dark:border-[#3F3F46] shrink-0"
               >
                 <Plus className="w-3.5 h-3.5 mr-1" />
                 Add Size
@@ -200,21 +200,21 @@ function CommonForm({
 
             {/* Active Selected Size Tags */}
             {selectedSizes.length > 0 ? (
-              <div className="pt-2 border-t border-[#E5E5E5]">
-                <span className="text-[11px] font-sans text-[#767676] block mb-1.5 uppercase tracking-wider">
+              <div className="pt-2 border-t border-[#E5E5E5] dark:border-[#27272A]">
+                <span className="text-[11px] font-sans text-[#767676] dark:text-[#A1A1AA] block mb-1.5 uppercase tracking-wider">
                   Active for this product:
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {selectedSizes.map((sz) => (
                     <span
                       key={sz}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#111111] text-white text-xs font-mono font-bold rounded shadow-xs"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#111111] dark:bg-white text-white dark:text-black text-xs font-mono font-bold rounded shadow-xs"
                     >
                       {sz}
                       <button
                         type="button"
                         onClick={() => handleToggleSize(getControlItem.name, sz)}
-                        className="hover:text-red-300 ml-1 p-0.5"
+                        className="hover:text-red-400 ml-1 p-0.5"
                         title={`Remove ${sz}`}
                       >
                         <X className="w-3 h-3" />
@@ -224,7 +224,7 @@ function CommonForm({
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded border border-amber-200 font-mono">
+              <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 p-2 rounded border border-amber-200 dark:border-amber-800 font-mono">
                 * Please select at least one size for this product.
               </p>
             )}
@@ -249,7 +249,9 @@ function CommonForm({
               type={inputType}
               value={value}
               autoComplete={
-                isPassword
+                getControlItem.autoComplete
+                  ? getControlItem.autoComplete
+                  : isPassword
                   ? "current-password"
                   : getControlItem.name === "email"
                   ? "email"
@@ -261,7 +263,7 @@ function CommonForm({
                   [getControlItem.name]: event.target.value,
                 })
               }
-              className={`bg-white text-[#111111] placeholder:text-[#888888] border-[#D4D4D4] focus-visible:border-[#111111] focus-visible:ring-1 focus-visible:ring-[#111111] ${
+              className={`bg-white dark:bg-[#18181B] text-[#111111] dark:text-[#EDEDED] placeholder:text-[#767676] dark:placeholder:text-[#A1A1AA] border-[#D4D4D4] dark:border-[#3F3F46] focus-visible:border-[#111111] dark:focus-visible:border-white focus-visible:ring-1 focus-visible:ring-[#111111] dark:focus-visible:ring-white ${
                 isPassword ? "pr-10" : ""
               }`}
             />
@@ -274,14 +276,14 @@ function CommonForm({
                     [getControlItem.name]: !prev[getControlItem.name],
                   }))
                 }
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-[#111111] transition-colors focus:outline-none"
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-500 dark:text-neutral-400 hover:text-[#111111] dark:hover:text-white transition-colors focus:outline-none"
                 aria-label={isCurrentVisible ? "Hide password" : "Show password"}
                 tabIndex={-1}
               >
                 {isCurrentVisible ? (
-                  <EyeOff className="w-4 h-4 text-gray-600 hover:text-black" />
+                  <EyeOff className="w-4 h-4" />
                 ) : (
-                  <Eye className="w-4 h-4 text-gray-600 hover:text-black" />
+                  <Eye className="w-4 h-4" />
                 )}
               </button>
             )}
@@ -322,8 +324,9 @@ function CommonForm({
           <Textarea
             name={getControlItem.name}
             placeholder={getControlItem.placeholder}
-            id={getControlItem.id}
+            id={getControlItem.id || getControlItem.name}
             value={value}
+            className="bg-white dark:bg-[#18181B] text-[#111111] dark:text-[#EDEDED] placeholder:text-[#767676] dark:placeholder:text-[#A1A1AA] border-[#D4D4D4] dark:border-[#3F3F46]"
             onChange={(event) =>
               setFormData({
                 ...formData,
@@ -338,7 +341,7 @@ function CommonForm({
       case "checkbox": {
         const isChecked = Boolean(formData[getControlItem.name]);
         element = (
-          <label className="flex items-center gap-2.5 p-2.5 border border-gray-200 bg-white rounded cursor-pointer hover:border-black transition-colors">
+          <label className="flex items-center gap-2.5 p-2.5 border border-gray-200 dark:border-[#3F3F46] bg-white dark:bg-[#18181B] rounded cursor-pointer hover:border-black dark:hover:border-white transition-colors">
             <input
               type="checkbox"
               id={getControlItem.name}
@@ -350,9 +353,9 @@ function CommonForm({
                   [getControlItem.name]: e.target.checked,
                 })
               }
-              className="w-4 h-4 accent-black rounded cursor-pointer"
+              className="w-4 h-4 accent-black dark:accent-white rounded cursor-pointer"
             />
-            <span className="text-xs font-sans text-gray-800 select-none">
+            <span className="text-xs font-sans text-gray-800 dark:text-neutral-200 select-none">
               {getControlItem.placeholder || "Enable"}
             </span>
           </label>
@@ -374,7 +377,7 @@ function CommonForm({
                 [getControlItem.name]: event.target.value,
               })
             }
-            className="bg-white text-[#111111] placeholder:text-[#888888] border-[#D4D4D4] focus-visible:border-[#111111]"
+            className="bg-white dark:bg-[#18181B] text-[#111111] dark:text-[#EDEDED] placeholder:text-[#767676] dark:placeholder:text-[#A1A1AA] border-[#D4D4D4] dark:border-[#3F3F46] focus-visible:border-[#111111] dark:focus-visible:border-white"
           />
         );
         break;
@@ -388,7 +391,7 @@ function CommonForm({
       <div className="flex flex-col gap-3">
         {formControls.map((controlItem) => (
           <div className="grid w-full gap-1.5" key={controlItem.name}>
-            <Label className="mb-1 text-xs font-sans font-semibold text-[#111111] uppercase tracking-wider">
+            <Label className="mb-1 text-xs font-sans font-semibold text-[#111111] dark:text-[#EDEDED] uppercase tracking-wider">
               {controlItem.label}
             </Label>
             {renderInputsByComponentType(controlItem)}
@@ -398,7 +401,7 @@ function CommonForm({
       <Button
         disabled={isBtnDisabled}
         type="submit"
-        className="mt-4 w-full h-11 bg-[#111111] hover:bg-black text-white rounded-none uppercase font-sans tracking-[0.2em] text-xs font-semibold shadow-md transition-colors"
+        className="mt-4 w-full h-11 bg-[#111111] dark:bg-white hover:bg-black dark:hover:bg-neutral-200 text-white dark:text-[#111111] rounded-none uppercase font-sans tracking-[0.2em] text-xs font-semibold shadow-md transition-colors cursor-pointer"
       >
         {buttonText || "Submit"}
       </Button>

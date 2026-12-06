@@ -120,10 +120,10 @@
   }
 
   input::placeholder, textarea::placeholder {
-    color: #888888;
+    color: #767676;
   }
   .dark input::placeholder, .dark textarea::placeholder {
-    color: #666666;
+    color: #A1A1AA;
   }
 
   /* Prevent browser (Chrome, Edge, Safari, Opera) yellow autofill background and yellow text */
@@ -139,12 +139,32 @@
     transition: background-color 50000s ease-in-out 0s;
   }
 
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark input:-webkit-autofill:active {
+    -webkit-box-shadow: 0 0 0 1000px #18181B inset !important;
+    box-shadow: 0 0 0 1000px #18181B inset !important;
+    -webkit-text-fill-color: #EDEDED !important;
+    color: #EDEDED !important;
+    caret-color: #EDEDED !important;
+    transition: background-color 50000s ease-in-out 0s;
+  }
+
   input:autofill {
     -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset !important;
     box-shadow: 0 0 0 1000px #FFFFFF inset !important;
     -webkit-text-fill-color: #111111 !important;
     color: #111111 !important;
     caret-color: #111111 !important;
+  }
+
+  .dark input:autofill {
+    -webkit-box-shadow: 0 0 0 1000px #18181B inset !important;
+    box-shadow: 0 0 0 1000px #18181B inset !important;
+    -webkit-text-fill-color: #EDEDED !important;
+    color: #EDEDED !important;
+    caret-color: #EDEDED !important;
   }
 }
 
@@ -197,4 +217,33 @@
 
 .animate-luxury-scale {
   animation: luxuryScaleFade 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Trending Liquid Glassmorphism Utilities */
+.glass-panel {
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  background: rgba(10, 10, 10, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+.glass-pill {
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.glass-pill:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* Iconic DAYLIGHT Brand Typography */
+.font-brand-daylight {
+  font-family: 'Cormorant Garamond', 'EB Garamond', 'Cinzel', Georgia, serif;
+  font-weight: 600;
+  letter-spacing: 0.25em;
 }

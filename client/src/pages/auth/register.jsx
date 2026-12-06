@@ -59,16 +59,16 @@ function AuthRegister() {
       )}
 
       <div className="text-center space-y-2">
-        <span className="text-[10px] font-sans font-semibold uppercase tracking-[0.3em] text-[#767676]">
+        <span className="text-[10px] font-sans font-semibold uppercase tracking-[0.3em] text-[#666666] dark:text-[#A1A1AA]">
           Maison Daylight
         </span>
-        <h1 className="font-serif text-3xl font-medium tracking-tight text-[#111111]">
+        <h1 className="font-serif text-3xl font-medium tracking-tight text-[#111111] dark:text-[#EDEDED]">
           Create an account
         </h1>
-        <p className="text-xs font-sans text-[#666666]">
+        <p className="text-xs font-sans text-[#666666] dark:text-[#A1A1AA]">
           Already have an account?
           <Link
-            className="font-semibold ml-1.5 text-[#111111] hover:underline uppercase tracking-wider"
+            className="font-semibold ml-1.5 text-[#111111] dark:text-[#EDEDED] hover:underline uppercase tracking-wider"
             to={`/auth/login${searchParams.toString() ? `?${searchParams.toString()}` : ""}`}
           >
             Sign In
@@ -76,7 +76,7 @@ function AuthRegister() {
         </p>
       </div>
 
-      <div className="bg-white border border-[#E5E5E5] p-6 sm:p-8 shadow-xs">
+      <div className="bg-white dark:bg-[#121214] border border-[#E5E5E5] dark:border-[#27272A] p-6 sm:p-8 shadow-xs">
         <CommonForm
           formControls={registerFormControls}
           buttonText={"Create Account"}

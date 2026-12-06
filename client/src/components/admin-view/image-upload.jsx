@@ -35,11 +35,15 @@ function ProductImageUpload({
   const [isUploading, setIsUploading] = useState(false);
 
   // Normalize current images list
-  const currentImages = Array.isArray(uploadedImageUrls) && uploadedImageUrls.length > 0
-    ? uploadedImageUrls
-    : uploadedImageUrl
-    ? [uploadedImageUrl]
-    : [];
+  const currentImages = (
+    Array.isArray(uploadedImageUrls) && uploadedImageUrls.length > 0
+      ? uploadedImageUrls
+      : uploadedImageUrl
+      ? [uploadedImageUrl]
+      : []
+  )
+    .map((u) => String(u || "").trim())
+    .filter(Boolean);
 
   const updateImageList = (newList) => {
     if (setUploadedImageUrls) {
@@ -180,11 +184,11 @@ function ProductImageUpload({
   return (
     <div className={`w-full mt-4 ${isCustomStyling ? "" : "max-w-md mx-auto"}`}>
       <div className="flex items-center justify-between mb-2">
-        <Label className="text-sm font-semibold text-gray-900 flex items-center gap-1.5">
-          <ImageIcon className="w-4 h-4 text-[#111111]" />
+        <Label className="text-sm font-semibold text-neutral-950 dark:text-neutral-100 flex items-center gap-1.5">
+          <ImageIcon className="w-4 h-4 text-neutral-900 dark:text-neutral-100" />
           Product Images ({currentImages.length})
         </Label>
-        <span className="text-[11px] text-gray-500 font-mono">
+        <span className="text-[11px] text-neutral-600 dark:text-neutral-400 font-mono">
           First image will be the primary cover
         </span>
       </div>
@@ -193,7 +197,7 @@ function ProductImageUpload({
       <div
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        className="border-2 border-dashed border-gray-300 hover:border-[#111111] transition-colors rounded-lg p-4 bg-gray-50/60 text-center"
+        className="border-2 border-dashed border-neutral-300 dark:border-[#3F3F46] hover:border-neutral-900 dark:hover:border-neutral-200 transition-colors rounded-lg p-4 bg-neutral-50 dark:bg-[#18181B] text-center"
       >
         <Input
           id="image-upload"
@@ -207,19 +211,21 @@ function ProductImageUpload({
 
         {isUploading || imageLoadingState ? (
           <div className="flex flex-col items-center justify-center py-6 space-y-2">
-            <Loader2Icon className="w-8 h-8 animate-spin text-[#111111]" />
-            <p className="text-xs text-gray-600 font-medium">Uploading product images to atelier...</p>
+            <Loader2Icon className="w-8 h-8 animate-spin text-neutral-900 dark:text-neutral-100" />
+            <p className="text-xs text-neutral-700 dark:text-neutral-300 font-medium">
+              Uploading product images to atelier...
+            </p>
           </div>
         ) : (
           <Label
             htmlFor="image-upload"
             className="flex flex-col items-center justify-center py-4 cursor-pointer"
           >
-            <UploadCloudIcon className="w-8 h-8 text-gray-400 mb-2 hover:text-[#111111] transition-colors" />
-            <span className="text-xs font-semibold text-gray-800">
-              Click to browse or drag & drop multiple images
+            <UploadCloudIcon className="w-8 h-8 text-neutral-500 dark:text-neutral-400 mb-2 hover:text-neutral-900 dark:hover:text-white transition-colors" />
+            <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+              Click to browse or drag &amp; drop multiple images
             </span>
-            <span className="text-[11px] text-gray-500 mt-0.5">
+            <span className="text-[11px] text-neutral-600 dark:text-neutral-400 mt-0.5">
               PNG, JPG, WEBP, GIF up to 10MB each
             </span>
           </Label>
@@ -229,7 +235,7 @@ function ProductImageUpload({
       {/* Direct URL input option */}
       <div className="mt-3 flex gap-2 items-center">
         <div className="relative flex-1">
-          <LinkIcon className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <LinkIcon className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500 dark:text-neutral-400" />
           <Input
             type="text"
             placeholder="Or paste direct image URL (https://...)"
@@ -241,7 +247,7 @@ function ProductImageUpload({
                 handleAddUrl();
               }
             }}
-            className="text-xs pl-8 h-9 bg-white"
+            className="text-xs pl-8 h-9 bg-white dark:bg-[#18181B] text-neutral-950 dark:text-neutral-100 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 border-neutral-300 dark:border-[#3F3F46]"
           />
         </div>
         <Button
@@ -249,7 +255,7 @@ function ProductImageUpload({
           onClick={handleAddUrl}
           variant="outline"
           size="sm"
-          className="h-9 px-3 text-xs font-medium border-gray-300 hover:bg-gray-100 shrink-0"
+          className="h-9 px-3 text-xs font-medium bg-white dark:bg-[#18181B] text-neutral-900 dark:text-neutral-100 border-neutral-300 dark:border-[#3F3F46] hover:bg-neutral-100 dark:hover:bg-[#27272A] shrink-0 cursor-pointer"
         >
           <PlusIcon className="w-3.5 h-3.5 mr-1" />
           Add URL
@@ -259,11 +265,12 @@ function ProductImageUpload({
       {/* Uploaded Images Gallery Preview */}
       {currentImages.length > 0 && (
         <div className="mt-4 space-y-2">
-          <Label className="text-xs font-semibold text-gray-700 block">
-            Gallery Carousel Preview ({currentImages.length} {currentImages.length === 1 ? "image" : "images"} attached)
+          <Label className="text-xs font-semibold text-neutral-800 dark:text-neutral-200 block">
+            Gallery Carousel Preview ({currentImages.length}{" "}
+            {currentImages.length === 1 ? "image" : "images"} attached)
           </Label>
-          
-          <div className="grid grid-cols-3 gap-2.5 max-h-60 overflow-y-auto p-1 border border-gray-100 rounded-md bg-gray-50/40">
+
+          <div className="grid grid-cols-3 gap-2.5 max-h-60 overflow-y-auto p-1.5 border border-neutral-200 dark:border-[#27272A] rounded-md bg-neutral-50 dark:bg-[#18181B]">
             {currentImages.map((url, index) => {
               const isCover = index === 0;
               return (
@@ -271,8 +278,8 @@ function ProductImageUpload({
                   key={`${url}-${index}`}
                   className={`relative group aspect-square rounded-md overflow-hidden border-2 transition-all ${
                     isCover
-                      ? "border-[#111111] shadow-xs"
-                      : "border-gray-200 hover:border-gray-400"
+                      ? "border-neutral-900 dark:border-white shadow-xs"
+                      : "border-neutral-200 dark:border-[#3F3F46] hover:border-neutral-400"
                   }`}
                 >
                   <img
@@ -283,7 +290,7 @@ function ProductImageUpload({
 
                   {/* Primary Cover Badge */}
                   {isCover && (
-                    <div className="absolute top-1.5 left-1.5 bg-[#111111] text-white text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
+                    <div className="absolute top-1.5 left-1.5 bg-neutral-950 text-white text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
                       <StarIcon className="w-2.5 h-2.5 fill-white" />
                       COVER
                     </div>

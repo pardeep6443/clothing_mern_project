@@ -194,12 +194,12 @@ function CategoryManager({ value, onChange }) {
   };
 
   return (
-    <div className="space-y-3 p-3.5 bg-[#FAF9F6] border border-[#E5E5E5] rounded">
+    <div className="space-y-3 p-3.5 bg-[#FAF9F6] dark:bg-[#18181B] border border-neutral-200 dark:border-[#27272A] rounded text-neutral-950 dark:text-neutral-100">
       {/* Header & Quick Action Buttons */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-1.5">
-          <Layers className="w-3.5 h-3.5 text-[#111111]" />
-          <span className="text-xs font-sans font-semibold text-[#111111] uppercase tracking-wider">
+          <Layers className="w-3.5 h-3.5 text-neutral-900 dark:text-neutral-100" />
+          <span className="text-xs font-sans font-semibold text-neutral-900 dark:text-neutral-100 uppercase tracking-wider">
             Product Categories (Multi-Select)
           </span>
         </div>
@@ -208,7 +208,7 @@ function CategoryManager({ value, onChange }) {
             <button
               type="button"
               onClick={handleSelectAll}
-              className="text-[10px] font-mono text-[#555555] hover:text-[#111111] underline uppercase cursor-pointer"
+              className="text-[10px] font-mono text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white underline uppercase cursor-pointer"
             >
               Select All
             </button>
@@ -217,7 +217,7 @@ function CategoryManager({ value, onChange }) {
             <button
               type="button"
               onClick={handleClearAll}
-              className="text-[10px] font-mono text-red-600 hover:text-red-700 underline uppercase cursor-pointer"
+              className="text-[10px] font-mono text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 underline uppercase cursor-pointer"
             >
               Clear All
             </button>
@@ -226,12 +226,12 @@ function CategoryManager({ value, onChange }) {
       </div>
 
       {/* Active Selected Categories Display */}
-      <div className="p-2.5 bg-white border border-[#E5E5E5] rounded text-xs space-y-1.5">
+      <div className="p-2.5 bg-white dark:bg-[#121214] border border-neutral-200 dark:border-[#27272A] rounded text-xs space-y-1.5">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-sans text-[#767676] uppercase tracking-wider">
+          <span className="text-[11px] font-sans text-neutral-600 dark:text-neutral-400 uppercase tracking-wider">
             Active Categories ({selectedCategories.length} selected):
           </span>
-          <span className="text-[10px] font-sans text-neutral-400 italic">
+          <span className="text-[10px] font-sans text-neutral-500 dark:text-neutral-400 italic">
             Click categories below to toggle
           </span>
         </div>
@@ -241,14 +241,14 @@ function CategoryManager({ value, onChange }) {
             {selectedCategories.map((catName) => (
               <span
                 key={catName}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#111111] text-white font-mono text-xs font-medium rounded group"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 font-mono text-xs font-medium rounded group"
               >
-                <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                <Check className="w-3 h-3 text-emerald-400 dark:text-emerald-600 shrink-0" />
                 <span>{catName}</span>
                 <button
                   type="button"
                   onClick={(e) => handleRemoveSelected(catName, e)}
-                  className="hover:text-red-300 ml-0.5 transition-colors"
+                  className="hover:text-red-400 dark:hover:text-red-600 ml-0.5 transition-colors cursor-pointer"
                   title={`Deselect ${catName}`}
                 >
                   <X className="w-3 h-3" />
@@ -257,7 +257,7 @@ function CategoryManager({ value, onChange }) {
             ))}
           </div>
         ) : (
-          <span className="font-mono text-xs text-amber-600 italic block">
+          <span className="font-mono text-xs text-amber-700 dark:text-amber-400 italic block">
             No categories selected — click one or more categories below
           </span>
         )}
@@ -265,7 +265,7 @@ function CategoryManager({ value, onChange }) {
 
       {/* Available Categories Palette */}
       <div className="space-y-1.5">
-        <span className="text-[10px] font-mono text-[#767676] uppercase tracking-wider block">
+        <span className="text-[10px] font-mono text-neutral-600 dark:text-neutral-400 uppercase tracking-wider block">
           Available Categories ({categories.length}):
         </span>
         <div className="flex flex-wrap gap-1.5 max-h-48 overflow-y-auto pr-1">
@@ -280,18 +280,20 @@ function CategoryManager({ value, onChange }) {
                   onClick={() => handleToggleCategory(cat.name)}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-all cursor-pointer border select-none ${
                     active
-                      ? "bg-[#111111] text-white border-[#111111] shadow-xs font-bold font-mono"
-                      : "bg-white text-[#333333] border-[#D5D5D5] hover:border-[#111111] hover:text-[#111111] font-sans"
+                      ? "bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 border-neutral-900 dark:border-neutral-100 shadow-xs font-bold font-mono"
+                      : "bg-white dark:bg-[#121214] text-neutral-800 dark:text-neutral-200 border-neutral-300 dark:border-[#3F3F46] hover:border-neutral-900 dark:hover:border-neutral-100 hover:text-neutral-950 dark:hover:text-white font-sans"
                   }`}
                 >
                   <div
                     className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 transition-colors ${
                       active
-                        ? "bg-white border-white"
-                        : "border-gray-400 bg-white"
+                        ? "bg-white dark:bg-neutral-950 border-white dark:border-neutral-950"
+                        : "border-neutral-400 dark:border-neutral-500 bg-white dark:bg-[#18181B]"
                     }`}
                   >
-                    {active && <Check className="w-2.5 h-2.5 text-[#111111] stroke-[3]" />}
+                    {active && (
+                      <Check className="w-2.5 h-2.5 text-neutral-900 dark:text-white stroke-[3]" />
+                    )}
                   </div>
 
                   <span className="capitalize tracking-wider">{cat.name}</span>
@@ -301,10 +303,10 @@ function CategoryManager({ value, onChange }) {
                     title={`Delete "${cat.name}" category from store`}
                     disabled={isDeleting}
                     onClick={(e) => handleDeleteCategory(cat, e)}
-                    className={`ml-1.5 p-0.5 rounded transition-colors ${
+                    className={`ml-1.5 p-0.5 rounded transition-colors cursor-pointer ${
                       active
-                        ? "text-white/70 hover:text-red-300 hover:bg-black/30"
-                        : "text-gray-400 hover:text-red-600 hover:bg-red-50"
+                        ? "text-white/75 dark:text-neutral-600 hover:text-red-300 dark:hover:text-red-600"
+                        : "text-neutral-400 dark:text-neutral-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
                     }`}
                   >
                     <Trash2 className="w-3 h-3" />
@@ -313,7 +315,7 @@ function CategoryManager({ value, onChange }) {
               );
             })
           ) : (
-            <p className="text-xs text-gray-500 font-mono py-1">
+            <p className="text-xs text-neutral-600 dark:text-neutral-400 font-mono py-1">
               {isLoading
                 ? "Loading categories..."
                 : "No custom categories found. Add your first category below."}
@@ -323,9 +325,9 @@ function CategoryManager({ value, onChange }) {
       </div>
 
       {/* Add Custom Category Input */}
-      <div className="pt-2 border-t border-[#E5E5E5] space-y-1.5">
-        <span className="text-[10px] font-mono text-[#767676] uppercase tracking-wider block flex items-center gap-1">
-          <Sparkles className="w-3 h-3 text-[#111111]" />
+      <div className="pt-2 border-t border-neutral-200 dark:border-[#27272A] space-y-1.5">
+        <span className="text-[10px] font-mono text-neutral-600 dark:text-neutral-400 uppercase tracking-wider flex items-center gap-1">
+          <Sparkles className="w-3 h-3 text-neutral-900 dark:text-neutral-200" />
           Add new custom category to store:
         </span>
         <div className="flex items-center gap-2">
@@ -340,14 +342,14 @@ function CategoryManager({ value, onChange }) {
                 handleAddCategory(e);
               }
             }}
-            className="h-8 text-xs bg-white border-gray-300"
+            className="h-8 text-xs bg-white dark:bg-[#121214] text-neutral-950 dark:text-neutral-100 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 border-neutral-300 dark:border-[#3F3F46]"
           />
           <Button
             type="button"
             size="sm"
             onClick={handleAddCategory}
             disabled={isAdding || !newCategoryName.trim()}
-            className="h-8 px-3 text-xs bg-[#111111] text-white hover:bg-black shrink-0 font-sans uppercase tracking-wider"
+            className="h-8 px-3 text-xs bg-neutral-950 dark:bg-neutral-100 text-white dark:text-neutral-950 hover:bg-neutral-800 dark:hover:bg-white shrink-0 font-sans uppercase tracking-wider cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 mr-1" />
             {isAdding ? "Adding..." : "Add Category"}

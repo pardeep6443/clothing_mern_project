@@ -15,6 +15,7 @@ import {
   CheckCircle,
   Clock,
   Heart,
+  Bookmark,
   Minus,
   Plus,
   Share2,
@@ -23,6 +24,7 @@ import {
   Eye,
   ArrowRight,
   X,
+  QrCode,
 } from "lucide-react";
 
 import { Button } from "../ui/button";
@@ -37,6 +39,7 @@ import { useWishlist } from "@/contexts/wishlist-context";
 import { categoryOptionsMap } from "@/config";
 import HMSizeSelector from "./hm-size-selector";
 import SizeGuideModal from "./size-guide-modal";
+import PackageQrModal from "./package-qr-modal";
 
 // Generate complementary atelier perspective angles so swipe is always multi-angle
 function getAtelierPerspectives(item, baseImages) {
@@ -96,6 +99,7 @@ function ProductDetailsContent({
   const [slideDirection, setSlideDirection] = useState(1); // 1 = slide next (right-to-left), -1 = slide prev
   const [quantity, setQuantity] = useState(1);
   const [internalShowSizeGuide, setInternalShowSizeGuide] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
@@ -360,6 +364,7 @@ function ProductDetailsContent({
       addToCart({
         userId: user?.id || null,
         productId: productId,
+        productCode: item?.productCode || item?.fixedProductId || "",
         quantity: quantity,
         size: sizeToUse,
         price: item?.price,
@@ -414,13 +419,17 @@ function ProductDetailsContent({
 
   let images = [];
   if (Array.isArray(item?.images) && item.images.length > 0) {
-    images = item.images.map((img) => (typeof img === "string" ? img : img?.url)).filter(Boolean);
+    images = item.images
+      .map((img) => String(typeof img === "string" ? img : img?.url || "").trim())
+      .filter(Boolean);
   } else if (Array.isArray(item?.image) && item.image.length > 0) {
-    images = item.image.map((img) => (typeof img === "string" ? img : img?.url)).filter(Boolean);
-  } else if (typeof item?.image === "string" && item.image) {
-    images = [item.image];
-  } else if (item?.image?.url) {
-    images = [item.image.url];
+    images = item.image
+      .map((img) => String(typeof img === "string" ? img : img?.url || "").trim())
+      .filter(Boolean);
+  } else if (typeof item?.image === "string" && item.image.trim()) {
+    images = [item.image.trim()];
+  } else if (typeof item?.image?.url === "string" && item.image.url.trim()) {
+    images = [item.image.url.trim()];
   }
 
   if (images.length === 0) {
@@ -640,8 +649,8 @@ function ProductDetailsContent({
                   className={cn(
                     "relative shrink-0 w-16 h-20 rounded-lg overflow-hidden border-2 transition-all duration-150 cursor-pointer",
                     selectedImageIndex === index
-                      ? "border-neutral-950 ring-1 ring-neutral-950"
-                      : "border-neutral-200 hover:border-neutral-400 opacity-70 hover:opacity-100"
+                      ? "border-neutral-950 dark:border-white ring-1 ring-neutral-950 dark:ring-white"
+                      : "border-neutral-200 dark:border-[#27272A] hover:border-neutral-400 dark:hover:border-[#52525B] opacity-70 hover:opacity-100"
                   )}
                 >
                   <img
@@ -700,6 +709,11 @@ function ProductDetailsContent({
                   // {item.brand}
                 </span>
               )}
+              {(item?.productCode || item?.fixedProductId) && (
+                <span className="px-2 py-0.5 bg-[#111111] text-[#C5A880] rounded font-mono text-[10px] font-bold uppercase tracking-wider">
+                  ID: {item.productCode || item.fixedProductId}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -711,15 +725,15 @@ function ProductDetailsContent({
               <button
                 type="button"
                 onClick={handleToggleWishlist}
-                title={isFavorited ? "In your Wishlist" : "Save to Wishlist"}
+                title={isFavorited ? "Saved in your collection" : "Save item"}
                 className={cn(
                   "p-1 rounded transition-colors",
                   isFavorited
-                    ? "text-red-600 hover:text-red-700 bg-red-50 dark:bg-red-950/40"
+                    ? "text-[#111111] dark:text-white bg-neutral-100 dark:bg-neutral-800"
                     : "hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white"
                 )}
               >
-                <Heart className={cn("w-3.5 h-3.5", isFavorited && "fill-red-600 text-red-600")} />
+                <Bookmark className={cn("w-3.5 h-3.5", isFavorited && "fill-current text-[#111111] dark:text-white")} />
               </button>
 
               <button
@@ -746,10 +760,10 @@ function ProductDetailsContent({
               {item?.salePrice > 0 ? (
                 <>
                   <span className="text-lg sm:text-xl font-bold font-mono text-neutral-950 dark:text-[#EDEDED] tracking-tight">
-                    ${item?.salePrice}
+                    ₹{item?.salePrice}
                   </span>
                   <span className="text-xs sm:text-sm text-neutral-400 dark:text-neutral-500 line-through font-mono">
-                    ${item?.price}
+                    ₹{item?.price}
                   </span>
                   {discountPercent && (
                     <span className="px-1.5 py-0.5 bg-red-600 text-white font-mono text-[9px] font-bold uppercase rounded">
@@ -759,7 +773,7 @@ function ProductDetailsContent({
                 </>
               ) : (
                 <span className="text-lg sm:text-xl font-bold font-mono text-neutral-950 dark:text-[#EDEDED] tracking-tight">
-                  ${item?.price}
+                  ₹{item?.price}
                 </span>
               )}
             </div>
@@ -846,31 +860,62 @@ function ProductDetailsContent({
                   type="button"
                   disabled={isAdding}
                   onClick={handleAddToCart}
-                  className="flex-1 h-8 bg-[#111111] hover:bg-black disabled:opacity-50 disabled:cursor-not-allowed text-white font-sans text-[11px] font-semibold uppercase tracking-wider rounded-md shadow-xs active:scale-[0.99] transition-all duration-150 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 h-8 bg-[#111111] hover:bg-black dark:bg-[#EDEDED] dark:hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed text-white dark:text-[#0B0B0B] font-sans text-[11px] font-semibold uppercase tracking-wider rounded-md shadow-xs active:scale-[0.99] transition-all duration-150 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <ShoppingBag className="w-3.5 h-3.5 text-white" />
+                  <ShoppingBag className="w-3.5 h-3.5 text-white dark:text-[#0B0B0B]" />
                   {isAdding ? "Adding..." : `Add To Bag (Size ${selectedSize || "M"})`}
                 </button>
               )}
 
-              {/* Wishlist Heart Toggle */}
+              {/* Saved Bookmark Toggle */}
               <button
                 type="button"
-                aria-label="Add to wishlist"
+                aria-label={isFavorited ? "Remove from saved" : "Save item"}
                 onClick={handleToggleWishlist}
                 className={cn(
                   "h-8 w-8 rounded-md border transition-all flex items-center justify-center cursor-pointer shrink-0",
                   isFavorited
-                    ? "bg-rose-50 border-rose-400 text-rose-600"
-                    : "bg-white border-neutral-200 text-neutral-700 hover:border-black hover:text-black"
+                    ? "bg-[#111111] dark:bg-white border-[#111111] dark:border-white text-white dark:text-black"
+                    : "bg-white dark:bg-[#18181B] border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white"
                 )}
               >
-                <Heart className={cn("w-3.5 h-3.5", isFavorited ? "fill-rose-600" : "")} />
+                <Bookmark className={cn("w-3.5 h-3.5", isFavorited ? "fill-current text-white dark:text-black" : "")} />
+              </button>
+            </div>
+
+            {/* VIP Model Runway Video & QR Experience Trigger */}
+            <div className="pt-1 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const fixedId =
+                    item?.productCode ||
+                    item?.fixedProductId ||
+                    item?._id ||
+                    item?.id;
+                  if (fixedId) {
+                    if (isDialog && onClose) onClose();
+                    navigate(`/experience/${fixedId}`);
+                  }
+                }}
+                className="flex-1 h-8 bg-[#09090C] hover:bg-black text-[#C5A880] border border-[#C5A880]/40 font-mono text-[10px] uppercase tracking-wider rounded-md flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs"
+              >
+                <QrCode className="w-3.5 h-3.5 text-[#C5A880]" />
+                <span>Launch Model Runway Video &amp; Beat Experience</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQrModal(true)}
+                className="h-8 px-2.5 bg-white dark:bg-[#18181B] hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-900 dark:text-white border border-neutral-300 dark:border-neutral-700 font-mono text-[10px] uppercase tracking-wider rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors shrink-0"
+                title="View Scannable Packaging QR Card"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>QR Card</span>
               </button>
             </div>
           </div>
 
-          <Separator className="bg-neutral-200" />
+          <Separator className="bg-neutral-200 dark:bg-[#27272A]" />
 
           {/* Description & Specs */}
           <div className="space-y-1">
@@ -903,13 +948,17 @@ function ProductDetailsContent({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {recommendedCreations.map((recItem, recIdx) => {
               const recId = recItem?._id || recItem?.id;
-              let recImage = "https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=600&q=80";
+              const fallbackRecImage = "https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=600&q=80";
+              let recImage = fallbackRecImage;
               if (Array.isArray(recItem?.images) && recItem.images.length > 0) {
-                recImage = typeof recItem.images[0] === "string" ? recItem.images[0] : recItem.images[0]?.url || recImage;
-              } else if (typeof recItem?.image === "string" && recItem.image) {
-                recImage = recItem.image;
-              } else if (recItem?.image?.url) {
-                recImage = recItem.image.url;
+                const candidate = recItem.images
+                  .map((img) => String(typeof img === "string" ? img : img?.url || "").trim())
+                  .find(Boolean);
+                if (candidate) recImage = candidate;
+              } else if (typeof recItem?.image === "string" && recItem.image.trim()) {
+                recImage = recItem.image.trim();
+              } else if (typeof recItem?.image?.url === "string" && recItem.image.url.trim()) {
+                recImage = recItem.image.url.trim();
               }
 
               const recDiscount =
@@ -970,11 +1019,11 @@ function ProductDetailsContent({
 
                     <div className="flex items-baseline gap-1.5 pt-1">
                       <span className="font-mono text-xs font-bold text-neutral-950 dark:text-white">
-                        ${recItem?.salePrice > 0 ? recItem.salePrice : recItem?.price}
+                        ₹{recItem?.salePrice > 0 ? recItem.salePrice : recItem?.price}
                       </span>
                       {recItem?.salePrice > 0 && (
                         <span className="font-mono text-[10px] text-neutral-400 line-through">
-                          ${recItem.price}
+                          ₹{recItem.price}
                         </span>
                       )}
                     </div>
@@ -993,6 +1042,11 @@ function ProductDetailsContent({
           product={item}
         />
       )}
+      <PackageQrModal
+        open={showQrModal}
+        onOpenChange={setShowQrModal}
+        product={item}
+      />
     </div>
   );
 }
