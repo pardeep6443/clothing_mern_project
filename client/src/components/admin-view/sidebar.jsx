@@ -1,5 +1,6 @@
 import {
   BadgeCheck,
+  BarChart3,
   ChartNoAxesCombined,
   LayoutDashboard,
   ShoppingBasket,
@@ -15,6 +16,12 @@ const adminSidebarMenuItems = [
     label: "Dashboard",
     path: "/admin/dashboard",
     icon: <LayoutDashboard className="w-5 h-5" />,
+  },
+  {
+    id: "analytics",
+    label: "Analytics",
+    path: "/admin/analytics",
+    icon: <BarChart3 className="w-5 h-5" />,
   },
   {
     id: "products",

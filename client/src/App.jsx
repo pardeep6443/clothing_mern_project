@@ -4,6 +4,7 @@ import AuthLogin from "./pages/auth/login.jsx";
 import AuthRegister from "./pages/auth/register.jsx";
 import AdminLayout from "./components/admin-view/layout.jsx";
 import AdminDashboard from "./pages/admin-view/dashboard.jsx";
+import AdminAnalytics from "./pages/admin-view/analytics.jsx";
 import AdminProducts from "./pages/admin-view/products.jsx";
 import AdminOrders from "./pages/admin-view/orders.jsx";
 import AdminFeatures from "./pages/admin-view/features.jsx";
@@ -29,6 +30,7 @@ import ProductExperiencePage from "./pages/shopping-view/product-experience.jsx"
 import SiteLoader from "./components/common/site-loader.jsx";
 import AmbientBackground from "./components/common/ambient-background.jsx";
 import ScrollToTop from "./components/common/scroll-to-top.jsx";
+import SiteAnalyticsTracker from "./components/common/site-analytics-tracker.jsx";
 
 function App() {
   const { user, isAuthenticated, isLoading } = useSelector(
@@ -55,6 +57,9 @@ function App() {
 
       {/* Global Scroll Restoration on Route Navigation */}
       <ScrollToTop />
+
+      {/* Real-Time Storefront Analytics Tracker */}
+      <SiteAnalyticsTracker />
 
       <div className="relative z-10 flex flex-col min-h-screen">
         <Routes>
@@ -88,6 +93,7 @@ function App() {
             }
           >
             <Route path="dashboard" element={<AdminDashboard />} />
+            <Route path="analytics" element={<AdminAnalytics />} />
             <Route path="products" element={<AdminProducts />} />
             <Route path="orders" element={<AdminOrders />} />
             <Route path="features" element={<AdminFeatures />} />

@@ -1,6 +1,7 @@
 import axios from "axios";
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { API_URL } from "@/config/api";
+import { getAnalyticsSessionId, trackEvent } from "@/lib/analytics-tracker";
 
 const GUEST_CART_STORAGE_KEY = "daylight_guest_cart";
 
@@ -72,6 +73,11 @@ export const addToCart = createAsyncThunk(
           productId,
           quantity,
           size,
+        },
+        {
+          headers: {
+            "x-analytics-session": getAnalyticsSessionId(),
+          },
         }
       );
       return response.data;
@@ -143,6 +149,15 @@ export const addToCart = createAsyncThunk(
     }
 
     saveGuestCart(guestCart);
+    trackEvent({
+      eventType: "add_to_cart",
+      productId: String(productId || ""),
+      productTitle: title,
+      label: title,
+      value: (Number(salePrice > 0 ? salePrice : price) || 0) * (Number(quantity) || 1),
+      quantity: Number(quantity) || 1,
+      meta: { size: cleanSize, guest: true },
+    });
     return {
       success: true,
       data: guestCart,

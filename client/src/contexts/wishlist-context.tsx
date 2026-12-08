@@ -4,6 +4,7 @@ import axios from 'axios';
 import { API_URL } from '@/config/api';
 import { setWishlistItems } from '@/store/shop/wishlist-slice';
 import { toast } from '@/components/ui/use-toast';
+import { getAnalyticsSessionId, trackEvent } from '@/lib/analytics-tracker';
 
 export interface WishlistItem {
   id: string;
@@ -240,6 +241,15 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.setItem("daylight_guest_wishlist", JSON.stringify(updated));
       } catch (_) {}
+      trackEvent({
+        eventType: "wishlist_save",
+        productId: String(item.id || ""),
+        productTitle: item.name || item.title || "",
+        category: item.category || "",
+        label: item.name || "Saved Piece",
+        value: Number(item.salePrice && item.salePrice > 0 ? item.salePrice : item.price || 0),
+        meta: { guest: true },
+      });
       toast({
         title: 'Saved',
         description: `${item.name} saved. Sign in at checkout to keep it forever.`,
@@ -256,17 +266,25 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
 
     // Save permanently to MongoDB
     try {
-      const res = await axios.post(`${API_URL}/api/shop/wishlist/add`, {
-        userId,
-        productId: item.id,
-        name: item.name,
-        price: item.price,
-        salePrice: item.salePrice,
-        image: item.image,
-        category: item.category,
-        brand: item.brand,
-        totalStock: item.totalStock,
-      });
+      const res = await axios.post(
+        `${API_URL}/api/shop/wishlist/add`,
+        {
+          userId,
+          productId: item.id,
+          name: item.name,
+          price: item.price,
+          salePrice: item.salePrice,
+          image: item.image,
+          category: item.category,
+          brand: item.brand,
+          totalStock: item.totalStock,
+        },
+        {
+          headers: {
+            "x-analytics-session": getAnalyticsSessionId(),
+          },
+        }
+      );
 
       if (res.data?.success) {
         const dbItems = (res.data.data?.items || []).map((it: any) => ({
@@ -291,6 +309,13 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
 
   const removeItem = async (id: string, name?: string) => {
     dispatch({ type: 'REMOVE_ITEM', payload: id });
+    trackEvent({
+      eventType: "wishlist_remove",
+      productId: String(id || ""),
+      productTitle: name || "",
+      label: name || "Removed Saved Piece",
+      userId: userId ? String(userId) : "",
+    });
     toast({
       title: 'Removed from Saved',
       description: name ? `${name} has been removed.` : 'Item removed from your saved items.',

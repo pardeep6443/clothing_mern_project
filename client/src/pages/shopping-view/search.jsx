@@ -12,6 +12,7 @@ import {
   getSearchResults,
   resetSearchResults,
 } from "@/store/shop/search-slice";
+import { trackEvent } from "@/lib/analytics-tracker";
 
 function SearchProducts() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,6 +55,14 @@ function SearchProducts() {
       const handler = setTimeout(() => {
         setSearchParams({ keyword: trimmed });
         dispatch(getSearchResults(trimmed));
+        if (trimmed.length >= 2) {
+          trackEvent({
+            eventType: "search",
+            path: "/shop/search",
+            label: trimmed,
+            userId: user?.id || "",
+          });
+        }
       }, 300);
 
       return () => clearTimeout(handler);

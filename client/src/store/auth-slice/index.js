@@ -2,6 +2,42 @@ import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import axios from "axios";
 import { API_URL } from "@/config/api";
 
+const AUTH_TOKEN_KEY = "daylight_auth_token";
+
+export function getAuthToken() {
+  if (typeof window === "undefined") return "";
+  try {
+    return (
+      sessionStorage.getItem(AUTH_TOKEN_KEY) ||
+      localStorage.getItem(AUTH_TOKEN_KEY) ||
+      ""
+    );
+  } catch (_) {
+    return "";
+  }
+}
+
+export function setAuthToken(token) {
+  if (typeof window === "undefined" || !token) return;
+  try {
+    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } catch (_) {}
+}
+
+export function clearAuthToken() {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch (_) {}
+}
+
+export function getAuthHeaders() {
+  const token = getAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 const initialState = {
   isAuthenticated: false,
   isLoading: true,
@@ -36,6 +72,10 @@ export const loginUser = createAsyncThunk(
       }
     );
 
+    if (response.data?.success && response.data?.token) {
+      setAuthToken(response.data.token);
+    }
+
     return response.data;
   }
 );
@@ -44,6 +84,7 @@ export const logoutUser = createAsyncThunk(
   "/auth/logout",
 
   async () => {
+    clearAuthToken();
     const response = await axios.post(
       `${API_URL}/api/auth/logout`,
       {},
@@ -67,6 +108,7 @@ export const checkAuth = createAsyncThunk(
         headers: {
           "Cache-Control":
             "no-store, no-cache, must-revalidate, proxy-revalidate",
+          ...getAuthHeaders(),
         },
       }
     );
@@ -120,11 +162,13 @@ const authSlice = createSlice({
         state.isAuthenticated = action.payload.success;
       })
       .addCase(checkAuth.rejected, (state, action) => {
+        clearAuthToken();
         state.isLoading = false;
         state.user = null;
         state.isAuthenticated = false;
       })
       .addCase(logoutUser.fulfilled, (state, action) => {
+        clearAuthToken();
         state.isLoading = false;
         state.user = null;
         state.isAuthenticated = false;

@@ -26,6 +26,10 @@ import {
   verifySmtpConnection,
   sendTestEmail,
 } from "./server/helpers/email-service.mjs";
+import {
+  generateAnalyticsInsights,
+  askAnalyticsAssistant,
+} from "./server/helpers/analytics-ai.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -46,6 +50,7 @@ if (fs.existsSync(path.resolve(__dirname, ".env.example"))) {
 }
 
 const app = express();
+app.set("trust proxy", 1);
 // Port 3000 is required by the infrastructure
 const portArgIndex = process.argv.indexOf("--port");
 const argPort = portArgIndex !== -1 && process.argv[portArgIndex + 1] ? parseInt(process.argv[portArgIndex + 1], 10) : null;
@@ -314,6 +319,57 @@ const WishlistSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const AnalyticsEventSchema = new mongoose.Schema(
+  {
+    eventType: {
+      type: String,
+      required: true,
+      index: true,
+      enum: [
+        "page_view",
+        "click",
+        "product_view",
+        "add_to_cart",
+        "remove_from_cart",
+        "wishlist_save",
+        "wishlist_remove",
+        "search",
+        "checkout_start",
+        "payment_initiated",
+        "payment_success",
+        "payment_failed",
+        "order_completed",
+        "runway_view",
+        "coupon_applied",
+      ],
+    },
+    path: { type: String, default: "", trim: true },
+    label: { type: String, default: "", trim: true },
+    elementTag: { type: String, default: "", trim: true },
+    productId: { type: String, default: "", index: true, trim: true },
+    productTitle: { type: String, default: "", trim: true },
+    category: { type: String, default: "", trim: true },
+    value: { type: Number, default: 0 },
+    quantity: { type: Number, default: 1 },
+    currency: { type: String, default: "INR", trim: true },
+    paymentMethod: { type: String, default: "", trim: true },
+    orderId: { type: String, default: "", trim: true },
+    userId: { type: String, default: "", trim: true },
+    userEmail: { type: String, default: "", trim: true },
+    sessionId: { type: String, default: "", index: true, trim: true },
+    deviceType: {
+      type: String,
+      enum: ["desktop", "mobile", "tablet"],
+      default: "desktop",
+    },
+    referrer: { type: String, default: "", trim: true },
+    source: { type: String, enum: ["client", "server"], default: "client" },
+    meta: { type: mongoose.Schema.Types.Mixed, default: {} },
+  },
+  { timestamps: true }
+);
+AnalyticsEventSchema.index({ createdAt: -1, eventType: 1 });
+
 const Category = mongoose.models.Category || mongoose.model("Category", CategorySchema);
 const Product = mongoose.models.Product || mongoose.model("Product", ProductSchema);
 const User = mongoose.models.User || mongoose.model("User", UserSchema);
@@ -324,6 +380,8 @@ const Review = mongoose.models.ProductReview || mongoose.model("ProductReview", 
 const Feature = mongoose.models.Feature || mongoose.model("Feature", FeatureSchema);
 const Wishlist = mongoose.models.Wishlist || mongoose.model("Wishlist", WishlistSchema);
 const Coupon = mongoose.models.Coupon || mongoose.model("Coupon", CouponSchema);
+const AnalyticsEvent =
+  mongoose.models.AnalyticsEvent || mongoose.model("AnalyticsEvent", AnalyticsEventSchema);
 
 // In-Memory Backup Data Store
 let isMongoConnected = false;
@@ -588,6 +646,7 @@ const db = {
   ],
   cart: {},
   wishlist: {},
+  analyticsEvents: [],
   addresses: [
     {
       _id: "addr_1",
@@ -1015,7 +1074,7 @@ app.use(
   cors({
     origin: true,
     methods: ["GET", "POST", "DELETE", "PUT"],
-    allowedHeaders: ["Content-Type", "Authorization", "Cache-Control", "Expires", "Pragma"],
+    allowedHeaders: ["Content-Type", "Authorization", "Cache-Control", "Expires", "Pragma", "x-analytics-session"],
     credentials: true,
   })
 );
@@ -1032,9 +1091,35 @@ if (!fs.existsSync(localUploadsDir)) {
 }
 app.use("/uploads", express.static(localUploadsDir));
 
+// Helper: Extract JWT from HTTP-only cookie, Authorization Bearer header, or SSE query token
+function extractAuthToken(req) {
+  if (req.cookies?.token) return req.cookies.token;
+  const authHeader = String(req.headers?.authorization || "");
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  if (typeof req.query?.token === "string" && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
+  return null;
+}
+
+function getAuthCookieOptions(req) {
+  const forwardedProto = String(req.headers?.["x-forwarded-proto"] || "").toLowerCase();
+  const isHttps = Boolean(req.secure || forwardedProto.includes("https"));
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: isHttps ? "none" : "lax",
+    path: "/",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  };
+}
+
 // Helper: Verify Auth
 const authenticateToken = (req, res, next) => {
-  const token = req.cookies.token;
+  const token = extractAuthToken(req);
   if (!token) {
     return res.status(401).json({
       success: false,
@@ -1146,12 +1231,13 @@ app.post("/api/auth/login", async (req, res) => {
         userName: checkUser.userName,
       },
       JWT_SECRET,
-      { expiresIn: "60m" }
+      { expiresIn: "7d" }
     );
 
-    res.cookie("token", token, { httpOnly: true, secure: false }).json({
+    res.cookie("token", token, getAuthCookieOptions(req)).json({
       success: true,
       message: "Logged in successfully",
+      token,
       user: {
         email: checkUser.email,
         role: checkUser.role,
@@ -1165,7 +1251,13 @@ app.post("/api/auth/login", async (req, res) => {
 });
 
 app.post("/api/auth/logout", (req, res) => {
-  res.clearCookie("token").json({
+  const opts = getAuthCookieOptions(req);
+  res.clearCookie("token", {
+    httpOnly: opts.httpOnly,
+    secure: opts.secure,
+    sameSite: opts.sameSite,
+    path: opts.path,
+  }).json({
     success: true,
     message: "Logged out successfully!",
   });
@@ -2487,6 +2579,23 @@ app.post("/api/shop/cart/add", async (req, res) => {
       }
       await cart.save();
       const updated = await populateCart(userId);
+      const addedItem = (updated?.items || []).find(
+        (it) => String(it.productId?._id || it.productId) === String(productId)
+      );
+      recordAnalyticsEvent({
+        eventType: "add_to_cart",
+        path: "/shop",
+        label: addedItem?.title || "Added to Cart",
+        productId: String(productId),
+        productTitle: addedItem?.title || "",
+        value: Number(addedItem?.salePrice > 0 ? addedItem.salePrice : addedItem?.price || 0) * Number(quantity || 1),
+        quantity: Number(quantity || 1),
+        userId: String(userId),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${userId}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+        meta: { size: cleanSize },
+      }).catch(() => {});
       return res.status(200).json({ success: true, data: updated });
     }
 
@@ -2500,6 +2609,23 @@ app.post("/api/shop/cart/add", async (req, res) => {
       db.cart[userId].push({ productId, size: cleanSize, quantity });
     }
     const updated = await populateCart(userId);
+    const addedItem = (updated?.items || []).find(
+      (it) => String(it.productId?._id || it.productId) === String(productId)
+    );
+    recordAnalyticsEvent({
+      eventType: "add_to_cart",
+      path: "/shop",
+      label: addedItem?.title || "Added to Cart",
+      productId: String(productId),
+      productTitle: addedItem?.title || "",
+      value: Number(addedItem?.salePrice > 0 ? addedItem.salePrice : addedItem?.price || 0) * Number(quantity || 1),
+      quantity: Number(quantity || 1),
+      userId: String(userId),
+      sessionId: String(req.headers["x-analytics-session"] || `user_${userId}`),
+      deviceType: detectDeviceFromReq(req),
+      source: "server",
+      meta: { size: cleanSize },
+    }).catch(() => {});
     res.status(200).json({ success: true, data: updated });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -2825,6 +2951,21 @@ app.post("/api/shop/wishlist/add", async (req, res) => {
       }
 
       const updated = await populateWishlist(userId);
+      if (existingIndex === -1) {
+        recordAnalyticsEvent({
+          eventType: "wishlist_save",
+          path: "/shop/wishlist",
+          label: name || "Saved Piece",
+          productId: String(prodId),
+          productTitle: name || "Maison Creation",
+          category: category || "",
+          value: Number(salePrice > 0 ? salePrice : price || 0),
+          userId: String(userId),
+          sessionId: String(req.headers["x-analytics-session"] || `user_${userId}`),
+          deviceType: detectDeviceFromReq(req),
+          source: "server",
+        }).catch(() => {});
+      }
       return res.status(200).json({ success: true, data: updated });
     }
 
@@ -2845,6 +2986,19 @@ app.post("/api/shop/wishlist/add", async (req, res) => {
         brand,
         totalStock,
       });
+      recordAnalyticsEvent({
+        eventType: "wishlist_save",
+        path: "/shop/wishlist",
+        label: name || "Saved Piece",
+        productId: String(prodId),
+        productTitle: name || "Maison Creation",
+        category: category || "",
+        value: Number(salePrice > 0 ? salePrice : price || 0),
+        userId: String(userId),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${userId}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+      }).catch(() => {});
     }
     const updated = await populateWishlist(userId);
     res.status(200).json({ success: true, data: updated });
@@ -3124,6 +3278,20 @@ app.post("/api/shop/order/create", async (req, res) => {
       await Cart.findOneAndUpdate({ userId }, { items: [] });
       if (db.cart[userId]) db.cart[userId] = [];
 
+      recordAnalyticsEvent({
+        eventType: "checkout_start",
+        path: "/shop/checkout",
+        label: `Order created (${paymentMethod || "Razorpay"})`,
+        value: Number(totalAmount) || 0,
+        paymentMethod: paymentMethod || "Razorpay",
+        orderId: newOrder._id.toString(),
+        userId: String(userId || ""),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${userId || "guest"}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+        meta: { itemCount: sanitizedCartItems.length, couponCode: couponCode || "" },
+      }).catch(() => {});
+
       return res.status(201).json({
         success: true,
         approvalURL: "/shop/payment-success",
@@ -3163,6 +3331,20 @@ app.post("/api/shop/order/create", async (req, res) => {
 
     if (db.cart[userId]) db.cart[userId] = [];
 
+    recordAnalyticsEvent({
+      eventType: "checkout_start",
+      path: "/shop/checkout",
+      label: `Order created (${paymentMethod || "Razorpay"})`,
+      value: Number(totalAmount) || 0,
+      paymentMethod: paymentMethod || "Razorpay",
+      orderId: String(newOrder._id),
+      userId: String(userId || ""),
+      sessionId: String(req.headers["x-analytics-session"] || `user_${userId || "guest"}`),
+      deviceType: detectDeviceFromReq(req),
+      source: "server",
+      meta: { itemCount: sanitizedCartItems.length, couponCode: couponCode || "" },
+    }).catch(() => {});
+
     res.status(201).json({
       success: true,
       approvalURL: "/shop/payment-success",
@@ -3186,6 +3368,19 @@ app.post("/api/shop/order/capture", async (req, res) => {
       }
       if (order) {
         dispatchConfirmationEmail(order, null, null, getAppBaseUrl(req)).catch(() => {});
+        recordAnalyticsEvent({
+          eventType: "payment_success",
+          path: "/shop/payment-success",
+          label: `Payment Captured (${order.paymentMethod || "Online"})`,
+          value: Number(order.totalAmount) || 0,
+          paymentMethod: order.paymentMethod || order.payment_mode || "Online",
+          orderId: String(order._id),
+          userId: String(order.userId || ""),
+          userEmail: String(order.customerEmail || ""),
+          sessionId: String(req.headers["x-analytics-session"] || `user_${order.userId || "guest"}`),
+          deviceType: detectDeviceFromReq(req),
+          source: "server",
+        }).catch(() => {});
       }
       return res.status(200).json({
         success: true,
@@ -3200,6 +3395,19 @@ app.post("/api/shop/order/capture", async (req, res) => {
       order.paymentStatus = "paid";
       order.orderStatus = "confirmed";
       dispatchConfirmationEmail(order, null, null, getAppBaseUrl(req)).catch(() => {});
+      recordAnalyticsEvent({
+        eventType: "payment_success",
+        path: "/shop/payment-success",
+        label: `Payment Captured (${order.paymentMethod || "Online"})`,
+        value: Number(order.totalAmount) || 0,
+        paymentMethod: order.paymentMethod || order.payment_mode || "Online",
+        orderId: String(order._id),
+        userId: String(order.userId || ""),
+        userEmail: String(order.customerEmail || ""),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${order.userId || "guest"}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+      }).catch(() => {});
     }
     res.status(200).json({
       success: true,
@@ -3553,6 +3761,21 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
       await newOrder.save();
 
       const dbOrderId = newOrder._id.toString();
+      recordAnalyticsEvent({
+        eventType: "payment_initiated",
+        path: "/shop/checkout",
+        label: "Razorpay Checkout Initiated",
+        value: numericTotal,
+        currency: normalizedCurrency,
+        paymentMethod: "Razorpay",
+        orderId: dbOrderId,
+        userId: String(userId || ""),
+        userEmail: String(userEmail || addressInfo?.email || ""),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${userId || "guest"}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+        meta: { itemCount: sanitizedCartItems.length, razorpayOrderId },
+      }).catch(() => {});
       return res.status(201).json({
         success: true,
         order_id: razorpayOrderId,
@@ -3590,6 +3813,22 @@ app.post("/api/shop/order/razorpay/create-order", async (req, res) => {
       customerName: userName || addressInfo?.recipient || addressInfo?.name || "",
     };
     db.orders.unshift(newOrder);
+
+    recordAnalyticsEvent({
+      eventType: "payment_initiated",
+      path: "/shop/checkout",
+      label: "Razorpay Checkout Initiated",
+      value: numericTotal,
+      currency: normalizedCurrency,
+      paymentMethod: "Razorpay",
+      orderId: dbOrderId,
+      userId: String(userId || ""),
+      userEmail: String(userEmail || addressInfo?.email || ""),
+      sessionId: String(req.headers["x-analytics-session"] || `user_${userId || "guest"}`),
+      deviceType: detectDeviceFromReq(req),
+      source: "server",
+      meta: { itemCount: sanitizedCartItems.length, razorpayOrderId },
+    }).catch(() => {});
 
     res.status(201).json({
       success: true,
@@ -3737,6 +3976,24 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
         console.warn("Email confirmation send error:", err.message)
       );
 
+      recordAnalyticsEvent({
+        eventType: "payment_success",
+        path: "/shop/payment-success",
+        label: "Paid via Razorpay",
+        value: Number(order.totalAmount) || 0,
+        paymentMethod: "Razorpay",
+        orderId: String(order._id),
+        userId: String(order.userId || ""),
+        userEmail: String(order.customerEmail || userEmail || ""),
+        sessionId: String(req.headers["x-analytics-session"] || `user_${order.userId || "guest"}`),
+        deviceType: detectDeviceFromReq(req),
+        source: "server",
+        meta: {
+          razorpayPaymentId: cleanRzpPaymentId,
+          itemCount: Array.isArray(order.cartItems) ? order.cartItems.length : 0,
+        },
+      }).catch(() => {});
+
       return res.status(200).json({
         success: true,
         message: "Payment verified successfully",
@@ -3776,6 +4033,24 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
       if (coup) coup.usedCount = (coup.usedCount || 0) + 1;
     }
 
+    recordAnalyticsEvent({
+      eventType: "payment_success",
+      path: "/shop/payment-success",
+      label: "Paid via Razorpay",
+      value: Number(order.totalAmount) || 0,
+      paymentMethod: "Razorpay",
+      orderId: String(order._id),
+      userId: String(order.userId || ""),
+      userEmail: String(order.customerEmail || userEmail || ""),
+      sessionId: String(req.headers["x-analytics-session"] || `user_${order.userId || "guest"}`),
+      deviceType: detectDeviceFromReq(req),
+      source: "server",
+      meta: {
+        razorpayPaymentId: cleanRzpPaymentId,
+        itemCount: Array.isArray(order.cartItems) ? order.cartItems.length : 0,
+      },
+    }).catch(() => {});
+
     // Send automated confirmation email to customer via Nodemailer
     dispatchConfirmationEmail(order, userEmail, userName, getAppBaseUrl(req)).catch((err) =>
       console.warn("Email confirmation send error:", err.message)
@@ -3795,9 +4070,9 @@ app.post("/api/shop/order/razorpay/verify-payment", async (req, res) => {
 
 // --- AUTOMATED EMAIL CONFIRMATION INSPECTION & RESEND ENDPOINTS ---
 
-// Helper: extract authenticated user from HTTP-only JWT cookie without failing immediately
+// Helper: extract authenticated user from HTTP-only JWT cookie or Bearer/query token without failing immediately
 function getOptionalAuthUser(req) {
-  const token = req.cookies?.token;
+  const token = extractAuthToken(req);
   if (!token) return null;
   try {
     return jwt.verify(token, JWT_SECRET);
@@ -4850,6 +5125,17 @@ app.post("/api/shop/coupons/validate", async (req, res) => {
     discount = Math.round(discount * 100) / 100;
     const finalTotal = Math.max(0, Math.round((orderTotal - discount) * 100) / 100);
 
+    recordAnalyticsEvent({
+      eventType: "coupon_applied",
+      path: "/shop/checkout",
+      label: cleanCode,
+      value: discount,
+      sessionId: String(req.headers["x-analytics-session"] || "checkout_coupon"),
+      deviceType: detectDeviceFromReq(req),
+      source: "server",
+      meta: { orderTotal, finalTotal },
+    }).catch(() => {});
+
     return res.status(200).json({
       success: true,
       message: `Coupon '${cleanCode}' applied successfully! Saved ₹${discount.toFixed(2)}.`,
@@ -4868,6 +5154,764 @@ app.post("/api/shop/coupons/validate", async (req, res) => {
     });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+// --- REAL-TIME SITE ANALYTICS ENGINE & AI PERFORMANCE INTELLIGENCE ---
+const ALLOWED_ANALYTICS_EVENTS = new Set([
+  "page_view",
+  "click",
+  "product_view",
+  "add_to_cart",
+  "remove_from_cart",
+  "wishlist_save",
+  "wishlist_remove",
+  "search",
+  "checkout_start",
+  "payment_initiated",
+  "payment_success",
+  "payment_failed",
+  "order_completed",
+  "runway_view",
+  "coupon_applied",
+]);
+
+const analyticsSseClients = new Set();
+
+function detectDeviceFromReq(req, providedDevice) {
+  if (providedDevice === "mobile" || providedDevice === "tablet" || providedDevice === "desktop") {
+    return providedDevice;
+  }
+  const ua = String(req?.headers?.["user-agent"] || "").toLowerCase();
+  if (/ipad|tablet|playbook|silk/i.test(ua)) return "tablet";
+  if (/mobile|iphone|ipod|android|blackberry|mini|windows\sce|palm/i.test(ua)) return "mobile";
+  return "desktop";
+}
+
+function broadcastAnalyticsEvent(savedEvent) {
+  if (!analyticsSseClients.size) return;
+  const payload = `data: ${JSON.stringify({ type: "event", event: savedEvent })}\n\n`;
+  for (const res of analyticsSseClients) {
+    try {
+      res.write(payload);
+    } catch (_) {
+      analyticsSseClients.delete(res);
+    }
+  }
+}
+
+async function recordAnalyticsEvent(raw) {
+  if (!raw || !ALLOWED_ANALYTICS_EVENTS.has(raw.eventType)) return null;
+
+  const cleanPath = String(raw.path || "/").trim().slice(0, 240);
+  // Never pollute storefront analytics with admin panel browsing
+  if (cleanPath.startsWith("/admin")) return null;
+
+  const doc = {
+    eventType: raw.eventType,
+    path: cleanPath,
+    label: String(raw.label || "").trim().slice(0, 180),
+    elementTag: String(raw.elementTag || "").trim().slice(0, 40),
+    productId: String(raw.productId || "").trim().slice(0, 100),
+    productTitle: String(raw.productTitle || "").trim().slice(0, 180),
+    category: String(raw.category || "").trim().slice(0, 80),
+    value: Number.isFinite(Number(raw.value)) ? Math.max(0, Number(raw.value)) : 0,
+    quantity: Number.isFinite(Number(raw.quantity)) ? Math.max(1, Number(raw.quantity)) : 1,
+    currency: String(raw.currency || "INR").trim().slice(0, 10),
+    paymentMethod: String(raw.paymentMethod || "").trim().slice(0, 50),
+    orderId: String(raw.orderId || "").trim().slice(0, 100),
+    userId: String(raw.userId || "").trim().slice(0, 100),
+    userEmail: String(raw.userEmail || "").trim().slice(0, 140),
+    sessionId: String(raw.sessionId || "").trim().slice(0, 100),
+    deviceType:
+      raw.deviceType === "mobile" || raw.deviceType === "tablet" || raw.deviceType === "desktop"
+        ? raw.deviceType
+        : "desktop",
+    referrer: String(raw.referrer || "").trim().slice(0, 240),
+    source: raw.source === "server" ? "server" : "client",
+    meta: raw.meta && typeof raw.meta === "object" ? raw.meta : {},
+  };
+
+  let saved;
+  if (isMongoConnected) {
+    const created = await AnalyticsEvent.create(doc);
+    saved = created.toObject ? created.toObject() : created;
+  } else {
+    saved = {
+      _id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      ...doc,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    db.analyticsEvents.unshift(saved);
+    if (db.analyticsEvents.length > 10000) {
+      db.analyticsEvents.length = 10000;
+    }
+  }
+
+  broadcastAnalyticsEvent({
+    id: String(saved._id),
+    eventType: saved.eventType,
+    path: saved.path,
+    label: saved.label,
+    productId: saved.productId,
+    productTitle: saved.productTitle,
+    category: saved.category,
+    value: saved.value,
+    paymentMethod: saved.paymentMethod,
+    orderId: saved.orderId,
+    userId: saved.userId,
+    sessionId: saved.sessionId,
+    deviceType: saved.deviceType,
+    source: saved.source,
+    createdAt: saved.createdAt || new Date().toISOString(),
+  });
+
+  return saved;
+}
+
+function requireAdminAnalyticsAuth(req, res, next) {
+  const authUser = getOptionalAuthUser(req);
+  if (!authUser || String(authUser.role || "").toLowerCase() !== "admin") {
+    return res.status(401).json({
+      success: false,
+      requiresReauth: true,
+      message: "Admin session expired or missing. Please sign in again to access site analytics.",
+    });
+  }
+  req.adminUser = authUser;
+  next();
+}
+
+function getAnalyticsRangeWindow(rangeParam) {
+  const normalized = String(rangeParam || "30d").toLowerCase();
+  const now = new Date();
+  if (normalized === "24h") {
+    return { range: "24h", startDate: new Date(now.getTime() - 24 * 60 * 60 * 1000) };
+  }
+  if (normalized === "7d") {
+    return { range: "7d", startDate: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) };
+  }
+  if (normalized === "all") {
+    return { range: "all", startDate: null };
+  }
+  return { range: "30d", startDate: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) };
+}
+
+function isOrderPaid(order) {
+  const ps = String(order?.payment_status || order?.paymentStatus || "").toLowerCase();
+  const os = String(order?.orderStatus || "").toLowerCase();
+  return (
+    ps.includes("paid") ||
+    ps === "completed" ||
+    ps === "captured" ||
+    ps === "success" ||
+    os === "confirmed" ||
+    os === "delivered"
+  );
+}
+
+async function buildAnalyticsOverview(rangeParam = "30d") {
+  const { range, startDate } = getAnalyticsRangeWindow(rangeParam);
+  const now = new Date();
+  const activeCutoff = new Date(now.getTime() - 5 * 60 * 1000);
+
+  let events = [];
+  let orders = [];
+  let products = [];
+  let usersCount = 0;
+  let wishlistCurrentTotal = 0;
+  let activeCartsCount = 0;
+
+  if (isMongoConnected) {
+    const eventFilter = startDate ? { createdAt: { $gte: startDate } } : {};
+    const orderFilter = startDate
+      ? { $or: [{ orderDate: { $gte: startDate } }, { createdAt: { $gte: startDate } }] }
+      : {};
+
+    const [evDocs, ordDocs, prodDocs, uCount, wlDocs, cartDocs] = await Promise.all([
+      AnalyticsEvent.find(eventFilter).sort({ createdAt: -1 }).limit(25000).lean(),
+      Order.find(orderFilter).sort({ orderDate: -1 }).lean(),
+      Product.find({}).lean(),
+      User.countDocuments({}),
+      Wishlist.find({}).lean(),
+      Cart.find({}).lean(),
+    ]);
+
+    events = evDocs;
+    orders = ordDocs;
+    products = prodDocs;
+    usersCount = uCount;
+    wishlistCurrentTotal = wlDocs.reduce(
+      (sum, w) => sum + (Array.isArray(w.items) ? w.items.length : 0),
+      0
+    );
+    activeCartsCount = cartDocs.filter(
+      (c) => Array.isArray(c.items) && c.items.length > 0
+    ).length;
+  } else {
+    events = db.analyticsEvents.filter(
+      (e) => !startDate || new Date(e.createdAt) >= startDate
+    );
+    orders = db.orders.filter(
+      (o) => !startDate || new Date(o.orderDate || o.createdAt || now) >= startDate
+    );
+    products = db.products;
+    usersCount = db.users.length;
+    wishlistCurrentTotal = Object.values(db.wishlist).reduce(
+      (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+      0
+    );
+    activeCartsCount = Object.values(db.cart).filter(
+      (arr) => Array.isArray(arr) && arr.length > 0
+    ).length;
+  }
+
+  // Event counters
+  const counts = {
+    page_view: 0,
+    click: 0,
+    product_view: 0,
+    add_to_cart: 0,
+    remove_from_cart: 0,
+    wishlist_save: 0,
+    wishlist_remove: 0,
+    search: 0,
+    checkout_start: 0,
+    payment_initiated: 0,
+    payment_success: 0,
+    payment_failed: 0,
+    order_completed: 0,
+    runway_view: 0,
+    coupon_applied: 0,
+  };
+
+  const sessionSet = new Set();
+  const activeSessionSet = new Set();
+  const deviceCounts = { desktop: 0, mobile: 0, tablet: 0 };
+  const pageMap = new Map();
+  const clickMap = new Map();
+  const searchMap = new Map();
+  const productMetrics = new Map();
+
+  // Seed product map with catalog items so inventory & metadata stay accurate
+  for (const prod of products) {
+    const pid = String(prod._id || prod.id || "");
+    if (!pid) continue;
+    const img =
+      typeof prod.image === "string"
+        ? prod.image
+        : prod.image?.url || (Array.isArray(prod.images) ? prod.images[0] : "") || "";
+    const cat =
+      typeof prod.category === "string"
+        ? prod.category
+        : prod.category?.name || (Array.isArray(prod.categories) ? prod.categories[0] : "") || "Collection";
+    productMetrics.set(pid, {
+      productId: pid,
+      title: prod.title || "Untitled Piece",
+      category: cat,
+      image: img,
+      price: Number(prod.salePrice > 0 ? prod.salePrice : prod.price || 0),
+      stock: Number(prod.totalStock ?? 0),
+      views: 0,
+      clicks: 0,
+      addToCart: 0,
+      saved: 0,
+      orders: 0,
+      revenue: 0,
+    });
+  }
+
+  const ensureProductMetric = (pid, fallbackTitle = "", fallbackCat = "") => {
+    const key = String(pid || "").trim();
+    if (!key) return null;
+    if (!productMetrics.has(key)) {
+      productMetrics.set(key, {
+        productId: key,
+        title: fallbackTitle || `Product ${key.slice(-6)}`,
+        category: fallbackCat || "Collection",
+        image: "",
+        price: 0,
+        stock: 0,
+        views: 0,
+        clicks: 0,
+        addToCart: 0,
+        saved: 0,
+        orders: 0,
+        revenue: 0,
+      });
+    }
+    return productMetrics.get(key);
+  };
+
+  // Time-series bucket setup
+  const timeBuckets = new Map();
+  const formatBucketKey = (dateObj) => {
+    const d = new Date(dateObj);
+    if (range === "24h") {
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}T${String(d.getUTCHours()).padStart(2, "0")}`;
+    }
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  };
+
+  const formatBucketLabel = (dateObj) => {
+    const d = new Date(dateObj);
+    if (range === "24h") {
+      return `${String(d.getHours()).padStart(2, "0")}:00`;
+    }
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  };
+
+  // Pre-seed continuous timeline for 24h / 7d / 30d so charts always render cleanly
+  if (range === "24h") {
+    for (let i = 23; i >= 0; i--) {
+      const slot = new Date(now.getTime() - i * 60 * 60 * 1000);
+      const key = formatBucketKey(slot);
+      timeBuckets.set(key, {
+        bucket: key,
+        label: formatBucketLabel(slot),
+        pageViews: 0,
+        clicks: 0,
+        addToCart: 0,
+        saved: 0,
+        orders: 0,
+        revenue: 0,
+      });
+    }
+  } else if (range === "7d" || range === "30d") {
+    const days = range === "7d" ? 7 : 30;
+    for (let i = days - 1; i >= 0; i--) {
+      const slot = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const key = formatBucketKey(slot);
+      timeBuckets.set(key, {
+        bucket: key,
+        label: formatBucketLabel(slot),
+        pageViews: 0,
+        clicks: 0,
+        addToCart: 0,
+        saved: 0,
+        orders: 0,
+        revenue: 0,
+      });
+    }
+  }
+
+  const getOrCreateBucket = (dateVal) => {
+    const d = new Date(dateVal || now);
+    const key = formatBucketKey(d);
+    if (!timeBuckets.has(key)) {
+      timeBuckets.set(key, {
+        bucket: key,
+        label: formatBucketLabel(d),
+        pageViews: 0,
+        clicks: 0,
+        addToCart: 0,
+        saved: 0,
+        orders: 0,
+        revenue: 0,
+      });
+    }
+    return timeBuckets.get(key);
+  };
+
+  for (const ev of events) {
+    const t = ev.eventType;
+    if (counts[t] !== undefined) counts[t] += 1;
+
+    const sid = String(ev.sessionId || ev.userId || "").trim();
+    if (sid) {
+      sessionSet.add(sid);
+      if (new Date(ev.createdAt) >= activeCutoff) {
+        activeSessionSet.add(sid);
+      }
+    }
+
+    const dev = ev.deviceType === "mobile" || ev.deviceType === "tablet" ? ev.deviceType : "desktop";
+    deviceCounts[dev] += 1;
+
+    const b = getOrCreateBucket(ev.createdAt);
+    if (t === "page_view") {
+      b.pageViews += 1;
+      const pKey = ev.path || "/";
+      const pEntry = pageMap.get(pKey) || { path: pKey, views: 0, clicks: 0 };
+      pEntry.views += 1;
+      pageMap.set(pKey, pEntry);
+    } else if (t === "click") {
+      b.clicks += 1;
+      const pKey = ev.path || "/";
+      const pEntry = pageMap.get(pKey) || { path: pKey, views: 0, clicks: 0 };
+      pEntry.clicks += 1;
+      pageMap.set(pKey, pEntry);
+
+      const cLabel = (ev.label || ev.elementTag || "Interactive Element").trim();
+      const cKey = `${cLabel}__${pKey}`;
+      const cEntry = clickMap.get(cKey) || { label: cLabel, path: pKey, count: 0 };
+      cEntry.count += 1;
+      clickMap.set(cKey, cEntry);
+
+      if (ev.productId) {
+        const pm = ensureProductMetric(ev.productId, ev.productTitle, ev.category);
+        if (pm) pm.clicks += 1;
+      }
+    } else if (t === "product_view" || t === "runway_view") {
+      if (ev.productId) {
+        const pm = ensureProductMetric(ev.productId, ev.productTitle, ev.category);
+        if (pm) pm.views += 1;
+      }
+    } else if (t === "add_to_cart") {
+      b.addToCart += 1;
+      if (ev.productId) {
+        const pm = ensureProductMetric(ev.productId, ev.productTitle, ev.category);
+        if (pm) pm.addToCart += Number(ev.quantity || 1);
+      }
+    } else if (t === "wishlist_save") {
+      b.saved += 1;
+      if (ev.productId) {
+        const pm = ensureProductMetric(ev.productId, ev.productTitle, ev.category);
+        if (pm) pm.saved += 1;
+      }
+    } else if (t === "search") {
+      const term = String(ev.label || "").trim().toLowerCase();
+      if (term) {
+        searchMap.set(term, (searchMap.get(term) || 0) + 1);
+      }
+    }
+  }
+
+  // Order & payment aggregation (real persisted orders from database)
+  let totalRevenue = 0;
+  let paidOrdersCount = 0;
+  let pendingOrdersCount = 0;
+  const paymentMethodMap = new Map();
+  const paymentStatusMap = new Map();
+  const orderStatusMap = new Map();
+
+  for (const ord of orders) {
+    const amount = Number(ord.totalAmount) || 0;
+    const paid = isOrderPaid(ord);
+    if (paid) {
+      paidOrdersCount += 1;
+      totalRevenue += amount;
+    } else {
+      pendingOrdersCount += 1;
+    }
+
+    const method = String(ord.paymentMethod || ord.payment_mode || "Razorpay").trim() || "Razorpay";
+    const mEntry = paymentMethodMap.get(method) || { name: method, count: 0, revenue: 0 };
+    mEntry.count += 1;
+    if (paid) mEntry.revenue += amount;
+    paymentMethodMap.set(method, mEntry);
+
+    const pStatus = String(ord.payment_status || ord.paymentStatus || "pending").trim() || "pending";
+    const psEntry = paymentStatusMap.get(pStatus) || { name: pStatus, count: 0, revenue: 0 };
+    psEntry.count += 1;
+    psEntry.revenue += amount;
+    paymentStatusMap.set(pStatus, psEntry);
+
+    const oStatus = String(ord.orderStatus || "pending").trim() || "pending";
+    orderStatusMap.set(oStatus, (orderStatusMap.get(oStatus) || 0) + 1);
+
+    const ordBucket = getOrCreateBucket(ord.orderDate || ord.createdAt || now);
+    ordBucket.orders += 1;
+    if (paid) ordBucket.revenue = Math.round((ordBucket.revenue + amount) * 100) / 100;
+
+    if (Array.isArray(ord.cartItems)) {
+      for (const item of ord.cartItems) {
+        const pid = String(item.productId || "").trim();
+        if (!pid) continue;
+        const pm = ensureProductMetric(pid, item.title || "", "");
+        if (pm) {
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const itemRev = Number(item.price || 0) * qty;
+          pm.orders += qty;
+          if (paid) pm.revenue = Math.round((pm.revenue + itemRev) * 100) / 100;
+        }
+      }
+    }
+  }
+
+  const totalOrders = orders.length;
+  const averageOrderValue =
+    paidOrdersCount > 0 ? Math.round((totalRevenue / paidOrdersCount) * 100) / 100 : 0;
+  const totalPaymentsRecorded = Math.max(counts.payment_success, paidOrdersCount);
+  const totalCheckoutActivity = Math.max(
+    counts.checkout_start + counts.payment_initiated,
+    totalOrders
+  );
+  const effectiveSavedCount = Math.max(counts.wishlist_save, wishlistCurrentTotal);
+  const effectiveVisitors = Math.max(sessionSet.size, counts.page_view > 0 ? 1 : 0);
+
+  const conversionRate =
+    effectiveVisitors > 0
+      ? Math.min(100, Math.round((paidOrdersCount / effectiveVisitors) * 10000) / 100)
+      : 0;
+  const cartToOrderRate =
+    counts.add_to_cart > 0
+      ? Math.min(100, Math.round((totalOrders / counts.add_to_cart) * 10000) / 100)
+      : 0;
+
+  // Funnel stages
+  const topFunnelBase = Math.max(counts.page_view, counts.product_view, counts.add_to_cart, totalOrders, 1);
+  const rawFunnel = [
+    { stage: "Page Views", count: counts.page_view },
+    { stage: "Product Views", count: counts.product_view },
+    { stage: "Added to Cart", count: counts.add_to_cart },
+    { stage: "Saved / Wishlist", count: counts.wishlist_save },
+    { stage: "Checkout / Pay Init", count: totalCheckoutActivity },
+    { stage: "Paid Orders", count: totalPaymentsRecorded },
+  ];
+  const funnel = rawFunnel.map((step, idx) => {
+    const prevCount = idx === 0 ? topFunnelBase : Math.max(rawFunnel[idx - 1].count, 0);
+    const stepRate =
+      idx === 0
+        ? 100
+        : prevCount > 0
+          ? Math.min(100, Math.round((step.count / prevCount) * 1000) / 10)
+          : 0;
+    const shareOfTop = Math.min(100, Math.round((step.count / topFunnelBase) * 1000) / 10);
+    return {
+      ...step,
+      stepConversionRate: stepRate,
+      shareOfTop,
+    };
+  });
+
+  const totalDeviceEvents = deviceCounts.desktop + deviceCounts.mobile + deviceCounts.tablet;
+  const deviceBreakdown = ["desktop", "mobile", "tablet"].map((device) => ({
+    device,
+    count: deviceCounts[device],
+    percentage:
+      totalDeviceEvents > 0
+        ? Math.round((deviceCounts[device] / totalDeviceEvents) * 1000) / 10
+        : 0,
+  }));
+
+  const topProducts = Array.from(productMetrics.values())
+    .sort((a, b) => {
+      const scoreA = a.revenue * 2 + a.orders * 40 + a.addToCart * 12 + a.saved * 8 + a.views * 2 + a.clicks;
+      const scoreB = b.revenue * 2 + b.orders * 40 + b.addToCart * 12 + b.saved * 8 + b.views * 2 + b.clicks;
+      return scoreB - scoreA;
+    })
+    .slice(0, 12);
+
+  const topPages = Array.from(pageMap.values())
+    .sort((a, b) => b.views + b.clicks - (a.views + a.clicks))
+    .slice(0, 8);
+
+  const topClicks = Array.from(clickMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 10);
+
+  const topSearches = Array.from(searchMap.entries())
+    .map(([term, count]) => ({ term, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  const timeSeries = Array.from(timeBuckets.values()).sort((a, b) =>
+    a.bucket.localeCompare(b.bucket)
+  );
+
+  const recentEvents = events.slice(0, 50).map((ev) => ({
+    id: String(ev._id),
+    eventType: ev.eventType,
+    path: ev.path || "/",
+    label: ev.label || "",
+    productId: ev.productId || "",
+    productTitle: ev.productTitle || "",
+    category: ev.category || "",
+    value: Number(ev.value || 0),
+    paymentMethod: ev.paymentMethod || "",
+    orderId: ev.orderId || "",
+    userId: ev.userId || "",
+    sessionId: ev.sessionId || "",
+    deviceType: ev.deviceType || "desktop",
+    source: ev.source || "client",
+    createdAt: ev.createdAt || now.toISOString(),
+  }));
+
+  const lowStockProducts = products.filter((p) => Number(p.totalStock ?? 0) <= 5).length;
+
+  return {
+    range,
+    generatedAt: now.toISOString(),
+    databaseMode: isMongoConnected ? "mongodb" : "memory",
+    summary: {
+      totalEvents: events.length,
+      totalClicks: counts.click,
+      pageViews: counts.page_view,
+      productViews: counts.product_view,
+      runwayViews: counts.runway_view,
+      addToCart: counts.add_to_cart,
+      removeFromCart: counts.remove_from_cart,
+      wishlistSaves: counts.wishlist_save,
+      wishlistRemovals: counts.wishlist_remove,
+      wishlistCurrentTotal,
+      effectiveSavedCount,
+      searches: counts.search,
+      checkoutStarts: totalCheckoutActivity,
+      paymentInitiated: counts.payment_initiated,
+      paymentsCompleted: totalPaymentsRecorded,
+      paymentsFailed: counts.payment_failed,
+      couponsApplied: counts.coupon_applied,
+      totalOrders,
+      paidOrders: paidOrdersCount,
+      pendingOrders: pendingOrdersCount,
+      totalRevenue: Math.round(totalRevenue * 100) / 100,
+      averageOrderValue,
+      uniqueSessions: sessionSet.size,
+      activeVisitorsNow: activeSessionSet.size,
+      activeCartsCount,
+      totalRegisteredUsers: usersCount,
+      totalProducts: products.length,
+      lowStockProducts,
+      conversionRate,
+      cartToOrderRate,
+    },
+    funnel,
+    timeSeries,
+    paymentBreakdown: {
+      byMethod: Array.from(paymentMethodMap.values()).sort((a, b) => b.revenue - a.revenue),
+      byStatus: Array.from(paymentStatusMap.values()).sort((a, b) => b.count - a.count),
+    },
+    orderStatusBreakdown: Array.from(orderStatusMap.entries())
+      .map(([status, count]) => ({ status, count }))
+      .sort((a, b) => b.count - a.count),
+    deviceBreakdown,
+    topProducts,
+    topPages,
+    topClicks,
+    topSearches,
+    recentEvents,
+  };
+}
+
+// Public real-time telemetry ingestion (supports both JSON fetch and sendBeacon text/plain)
+app.post(
+  "/api/analytics/track",
+  express.text({ type: "text/plain", limit: "1mb" }),
+  async (req, res) => {
+    try {
+      let body = req.body;
+      if (typeof body === "string") {
+        try {
+          body = JSON.parse(body);
+        } catch (_) {
+          return res.status(400).json({ success: false, message: "Invalid JSON payload" });
+        }
+      }
+      if (!body || typeof body !== "object") {
+        return res.status(400).json({ success: false, message: "Missing analytics payload" });
+      }
+
+      const authUser = getOptionalAuthUser(req);
+      const rawEvents = Array.isArray(body.events) ? body.events.slice(0, 25) : [body];
+      const savedList = [];
+
+      for (const item of rawEvents) {
+        if (!item || typeof item !== "object") continue;
+        const saved = await recordAnalyticsEvent({
+          ...item,
+          userId: item.userId || authUser?.id || "",
+          userEmail: item.userEmail || authUser?.email || "",
+          deviceType: detectDeviceFromReq(req, item.deviceType),
+          source: "client",
+        });
+        if (saved) savedList.push(saved._id);
+      }
+
+      return res.status(200).json({
+        success: true,
+        recorded: savedList.length,
+      });
+    } catch (e) {
+      return res.status(500).json({ success: false, message: e.message });
+    }
+  }
+);
+
+// Admin Analytics Overview (Permanent DB aggregations)
+app.get("/api/admin/analytics/overview", requireAdminAnalyticsAuth, async (req, res) => {
+  try {
+    const overview = await buildAnalyticsOverview(req.query.range || "30d");
+    return res.status(200).json({ success: true, data: overview });
+  } catch (e) {
+    console.error("Analytics overview error:", e);
+    return res.status(500).json({ success: false, message: e.message });
+  }
+});
+
+// Admin Real-Time Analytics SSE Stream
+app.get("/api/admin/analytics/stream", requireAdminAnalyticsAuth, (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") {
+    res.flushHeaders();
+  }
+
+  analyticsSseClients.add(res);
+  res.write(
+    `data: ${JSON.stringify({
+      type: "connected",
+      timestamp: new Date().toISOString(),
+      databaseMode: isMongoConnected ? "mongodb" : "memory",
+    })}\n\n`
+  );
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch (_) {
+      clearInterval(heartbeat);
+      analyticsSseClients.delete(res);
+    }
+  }, 25000);
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    analyticsSseClients.delete(res);
+  });
+});
+
+// Admin AI Performance Report (Server-side Gemini analysis over real DB metrics)
+app.post("/api/admin/analytics/ai-insights", requireAdminAnalyticsAuth, async (req, res) => {
+  try {
+    const range = req.body?.range || req.query?.range || "30d";
+    const overview = await buildAnalyticsOverview(range);
+    const insights = await generateAnalyticsInsights(overview);
+    return res.status(200).json({
+      success: true,
+      data: insights,
+    });
+  } catch (e) {
+    const status = e.statusCode || 502;
+    console.error("AI analytics insights error:", e.message);
+    return res.status(status).json({
+      success: false,
+      message: e.message || "Failed to generate AI analytics insights.",
+    });
+  }
+});
+
+// Admin AI Performance Q&A (Natural-language queries grounded in real DB metrics)
+app.post("/api/admin/analytics/ai-ask", requireAdminAnalyticsAuth, async (req, res) => {
+  try {
+    const range = req.body?.range || "30d";
+    const question = req.body?.question || "";
+    const overview = await buildAnalyticsOverview(range);
+    const result = await askAnalyticsAssistant(overview, question);
+    return res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (e) {
+    const status = e.statusCode || 502;
+    console.error("AI analytics ask error:", e.message);
+    return res.status(status).json({
+      success: false,
+      message: e.message || "Failed to answer analytics question.",
+    });
   }
 });
 
